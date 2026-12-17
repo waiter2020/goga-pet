@@ -26,7 +26,7 @@ analysis = Analysis(
 )
 pyz = PYZ(analysis.pure)
 exe = EXE(pyz, analysis.scripts, [], name=APP_NAME, exclude_binaries=True,
-          console=False, upx=False)
+          console=False, upx=False, target_arch=os.environ.get('AYUAN_MAC_ARCH'))
 bundle = COLLECT(exe, analysis.binaries, analysis.datas, name=APP_NAME, upx=False)
 app = BUNDLE(
     bundle, name=APP_NAME + '.app', icon=str(root / 'packaging' / 'ayuan.icns'),

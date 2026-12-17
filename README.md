@@ -23,12 +23,7 @@
 
 需要 macOS 15 或更高版本。
 
-登录 GitHub，进入 [Build macOS DMG](https://github.com/waiter2020/goga-pet/actions/workflows/macos.yml)，选择目标分支上成功的构建。在运行摘要底部的 **Artifacts** 中下载与 Mac 匹配的压缩包。可在苹果菜单 →「关于本机」查看芯片或处理器。
-
-| Mac 机型 | 下载的构建产物 |
-| --- | --- |
-| Apple 芯片（M 系列） | `AyuanPet-macOS-arm64` |
-| Intel 处理器 | `AyuanPet-macOS-x86_64` |
+登录 GitHub，进入 [Build macOS DMG](https://github.com/waiter2020/goga-pet/actions/workflows/macos.yml)，选择目标分支上成功的构建。在运行摘要底部的 **Artifacts** 中下载 `AyuanPet-macOS-universal2`。同一份安装包支持 Apple 芯片和 Intel 处理器。
 
 1. 解压下载的 ZIP，里面有磁盘映像和 SHA-256 校验文件。打开 `.dmg`，把「阿缘桌宠.app」拖入「应用程序」，再从「应用程序」启动。
 2. 目前采用本地临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源和校验值。仅在确认可信后，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。
@@ -56,6 +51,8 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt 'pyinstaller>=6.16,<7'
 bash packaging/build_mac.sh
 ```
+
+本地默认构建当前架构。GitHub 使用 Intel Mac 和 Python 3.12 universal2 执行 `bash packaging/build_mac.sh --universal2`，在临时环境中合并双架构依赖，逐个检查应用内的原生二进制文件，并在 Intel 上执行启动和渲染自检。
 
 ### Windows
 
