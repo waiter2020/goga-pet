@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 from pathlib import Path
 import sys
 
@@ -32,5 +33,6 @@ app = BUNDLE(
     bundle_identifier='com.waiter2020.ayuanpet', version=APP_VERSION,
     info_plist={'CFBundleDisplayName': APP_NAME, 'CFBundleShortVersionString': APP_VERSION,
                 'CFBundleVersion': APP_VERSION, 'LSUIElement': True,
+                'LSMinimumSystemVersion': os.environ.get('MACOSX_DEPLOYMENT_TARGET', '15.0'),
                 'NSHighResolutionCapable': True},
 )

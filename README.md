@@ -21,6 +21,8 @@
 
 ### macOS
 
+需要 macOS 15 或更高版本。
+
 登录 GitHub，进入 [Build macOS DMG](https://github.com/waiter2020/goga-pet/actions/workflows/macos.yml)，选择目标分支上成功的构建。在运行摘要底部的 **Artifacts** 中下载与 Mac 匹配的压缩包。可在苹果菜单 →「关于本机」查看芯片或处理器。
 
 | Mac 机型 | 下载的构建产物 |

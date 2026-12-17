@@ -15,6 +15,8 @@ export AYUAN_DATA_DIR="$scratch/profile" QT_QPA_PLATFORM=offscreen
 unset GOGAPET_PRIVATE_SKIN GOGAPET_WARDROBE_DIR GOGAPET_BASE_SKIN
 
 echo "Compiling native renderer for $arch"
+# Keep the same deployment target on both GitHub runner images.
+export MACOSX_DEPLOYMENT_TARGET=15.0
 xcrun clang++ -std=c++17 -arch "$arch" -O3 -ffp-contract=off -fvisibility=hidden \
   -dynamiclib -install_name @rpath/libGogaSurface.dylib native/surface.cpp \
   -o _build-mac/libGogaSurface.dylib
