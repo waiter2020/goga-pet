@@ -1,5 +1,5 @@
 (() => {
-  const REPO = "zhx-ic/goga-pet";
+  const REPO = "waiter2020/goga-pet";
   const petImg = document.getElementById("pet-img");
   const petStage = document.getElementById("pet-stage");
   const statePill = document.getElementById("state-pill");
@@ -86,7 +86,7 @@
     btn.addEventListener("click", () => {
       const action = btn.dataset.action;
       if (action === "typing") {
-        const sampleKeys = ["G", "O", "G", "A", "Space", "Ctrl+S"];
+        const sampleKeys = ["A", "Y", "U", "A", "N", "Space", "Ctrl+S"];
         spawnKeyBubble(sampleKeys[Math.floor(Math.random() * sampleKeys.length)]);
         setState("typing", 1600);
       } else if (action === "mouse") {
@@ -132,30 +132,21 @@
   fetch(`https://api.github.com/repos/${REPO}/releases/latest`)
     .then((res) => (res.ok ? res.json() : null))
     .then((rel) => {
-      if (!rel || !rel.tag_name) return;
-      const versionBadge = document.getElementById("version-badge");
-      const releaseVersion = document.getElementById("release-version");
-      if (versionBadge) versionBadge.textContent = rel.tag_name;
-      if (releaseVersion) releaseVersion.textContent = rel.tag_name;
-
-      const assets = Array.isArray(rel.assets) ? rel.assets : [];
-      const setup = assets.find((a) => a.name.endsWith("Setup.exe"));
-      const portable = assets.find((a) => a.name.endsWith("Portable.zip"));
-
-      if (setup) {
-        const meta = document.getElementById("setup-meta");
-        if (meta) meta.textContent = `Setup.exe · ${formatBytes(setup.size)}`;
-        document.getElementById("btn-setup").href = setup.browser_download_url;
-        document.getElementById("card-setup").href = setup.browser_download_url;
-      }
-      if (portable) {
-        const meta = document.getElementById("portable-meta");
-        if (meta) meta.textContent = `Portable.zip · ${formatBytes(portable.size)}`;
-        document.getElementById("btn-portable").href = portable.browser_download_url;
-        document.getElementById("card-portable").href = portable.browser_download_url;
+      if (!rel?.tag_name || !Array.isArray(rel.assets)) return;
+      const files = {
+        setup: "AyuanPet-Windows-Setup.exe",
+        portable: "AyuanPet-Windows-Portable.zip",
+      };
+      for (const [type, name] of Object.entries(files)) {
+        const asset = rel.assets.find((a) => a.name === name);
+        if (!asset?.browser_download_url) continue;
+        document.getElementById("release-version").textContent = `最新发布 ${rel.tag_name} · `;
+        document.getElementById(`${type}-meta`).textContent = `下载 ${formatBytes(asset.size)}`;
+        document.getElementById(`btn-${type}`).href = asset.browser_download_url;
+        document.getElementById(`card-${type}`).href = asset.browser_download_url;
       }
     })
     .catch(() => {
-      // Keep default latest/download links if API is unreachable
+      // Keep the Releases page links when no matching download is available.
     });
 })();

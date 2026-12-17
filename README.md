@@ -1,6 +1,6 @@
-# 咕咕嘎嘎视频桌宠 (GogaPet)
+# <img src="docs/ayuan.png" width="40" height="40" alt="" /> 阿缘桌宠
 
-一只住在你 Windows 桌面上的「咕咕嘎嘎」视频桌宠。你敲键盘，它也跟着疯狂打字；你晃鼠标，它扭手帮你挪鼠标；你用力敲下回车，它直接拍桌庆祝；下班倒计时一到，它还会换上睡衣进入下班庆祝模式。
+阿缘住在你的 Windows 桌面上。你敲键盘，它跟着打字。你晃鼠标，它也伸手挪鼠标。按下回车，它就拍桌庆祝。到了下班时间，它还会换上睡衣。
 
 完全本地运行、免费开源。**不联网，也不记录或上传你输入的任何内容**——只感知按键按下与鼠标移动状态来驱动动画。
 
@@ -13,23 +13,20 @@
   <img src="assets/skins/goga_king/typing.webp" alt="咕嘎大王T恤预览" width="130" />
 </p>
 
-想先在线逗逗它？访问 **[在线预览与下载页](https://zhx-ic.github.io/goga-pet/)**，直接用键盘和鼠标体验打字、晃鼠标、回车拍桌和换装效果，页面也会提供最新版本下载。
+想先试试？下载源码后，用浏览器打开 `docs/index.html`，就能体验打字、移动鼠标、回车拍桌和换装效果。
 
 ---
 
 ## 安装与使用
 
-### 方式一：下载免依赖成品包（强烈推荐，Windows 10 / 11，双击即玩）
+### 方式一：使用 Windows 成品包（Windows 10 / 11，64 位）
 
-> **⚠️ 重要提醒**：普通用户**请勿**点击 GitHub 页面右上角绿色按钮 `Code → Download ZIP`（那是开发者源码，需要自行安装 Python 和依赖）。
-> 请直接下载下方 **Releases** 里的成品包——**已内置 Python 运行时、PyQt6、numpy、Pillow 与 Visual C++ 运行库，目标电脑无需安装任何依赖，解压/安装后双击即用！**
+请在 [Releases](https://github.com/waiter2020/goga-pet/releases) 查看已发布的成品包。两个版本都包含 Python 运行时、PyQt6、numpy、Pillow 和 Visual C++ 运行库。若发布页还没有下列文件，可按方式二从源码运行。
 
-1. 前往 [Releases](https://github.com/zhx-ic/goga-pet/releases/latest) 或直接点击下载：
-   - **标准安装包**：[`GogaPet-Windows-Setup.exe`](https://github.com/zhx-ic/goga-pet/releases/latest/download/GogaPet-Windows-Setup.exe)
-     - 支持「仅为我安装」（无需管理员权限，公司/实验室电脑也能装）或「为所有用户安装」，可选创建桌面快捷方式与开机自启。
-   - **绿色免安装版**：[`GogaPet-Windows-Portable.zip`](https://github.com/zhx-ic/goga-pet/releases/latest/download/GogaPet-Windows-Portable.zip)
-     - 请**先完整解压整个压缩包**到一个文件夹，再双击 `GogaPet.exe` 即可运行（不要在压缩包预览窗口里直接双击），配置保存在同目录 `config/` 文件夹中。
-2. 首次运行如果被 Windows SmartScreen 拦截，点击 **「更多信息 → 仍要运行」** 即可。
+- **标准安装包** `AyuanPet-Windows-Setup.exe` 支持「仅为我安装」（无需管理员权限）或「为所有用户安装」，可选创建桌面快捷方式与开机自启。
+- **绿色免安装版** `AyuanPet-Windows-Portable.zip` 需要先完整解压，再双击文件夹内的 `阿缘桌宠.exe`。配置默认保存在同目录的 `config/` 文件夹中。
+
+GitHub 的 `Code → Download ZIP` 提供源码，需要自行安装 Python 和依赖。
 
 ### 方式二：从源码运行（Python 3.10+ 64 位，Windows）
 
@@ -46,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File setup.ps1
 **手动安装**：
 
 ```powershell
-git clone https://github.com/zhx-ic/goga-pet.git
+git clone https://github.com/waiter2020/goga-pet.git
 cd goga-pet
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -66,7 +63,7 @@ python main.py --check      # 或 python main.py --doctor
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-powershell -ExecutionPolicy Bypass -File packaging/build.ps1 -Version 1.0.0
+powershell -ExecutionPolicy Bypass -File packaging/build.ps1
 ```
 
 打包脚本会自检 PyInstaller 与依赖是否齐全，并在打包完成后用 `--check` / `--selftest` 对产物做冒烟测试，缺资源会直接失败而不是发布一个跑不起来的包。
@@ -99,32 +96,45 @@ powershell -ExecutionPolicy Bypass -File packaging/build.ps1 -Version 1.0.0
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-powershell -ExecutionPolicy Bypass -File packaging/build.ps1 -Version 1.0.0
+powershell -ExecutionPolicy Bypass -File packaging/build.ps1
 ```
 
 > `requirements.txt` 只装**运行**所需依赖（PyQt6 / numpy / Pillow）；`requirements-dev.txt` 在此基础上追加 PyInstaller 与 opencv（后者只用于 `scripts/` 里重新生成动画素材，运行与打包都不需要它）。
 
 打包完成后会在 `dist/` 下生成：
-- `dist/GogaPet/GogaPet.exe`（独立运行目录）
-- `dist/GogaPet-Windows-Portable.zip`（绿色免安装压缩包）
+- `dist/阿缘桌宠/阿缘桌宠.exe`（独立运行目录）
+- `dist/AyuanPet-Windows-Portable.zip`（绿色免安装压缩包）
 
-如果本机安装了 [Inno Setup 6](https://jrsoftware.org/isinfo.php)，可继续生成安装程序：
+如果本机安装了 [Inno Setup 6](https://jrsoftware.org/isinfo.php)，可继续生成安装程序 `dist/AyuanPet-Windows-Setup.exe`。版本号应与 `main.py` 中的 `APP_VERSION` 一致。
 
 ```powershell
-iscc /DMyAppVersion=1.0.0 packaging/installer.iss
+iscc /DMyAppVersion=1.9.1 packaging/installer.iss
 ```
 
 ---
 
+## 私人皮肤与本地打包
+
+仓库提供六套公版皮肤。[皮肤制作技能](skills/gogapet-skin/SKILL.md) 记录了写实角色的制作、动作调校和验收流程。私人版的参考照片、角色素材和生成模型保存在本机，仓库和自动发布的成品均不包含这些文件。
+
+准备好花展冬装和六套换装素材后，按[换装与打包](skills/gogapet-skin/references/wardrobe.md)设置路径。构建需要 MSVC x64 编译工具和 Inno Setup 6。
+
+~~~powershell
+.\packaging\build.ps1 -Python $py -PrivateSkinDir $base -WardrobeDir $series -IsccPath $iscc
+.\tests\check_private_installer.ps1 -RequireWardrobe -IsccPath $iscc
+~~~
+
+安装包输出到 `dist-private\阿缘桌宠-安装包.exe`。检查脚本使用临时目录和独立安装标识。覆盖升级时先退出旧版，再选择与原来相同的安装范围和目录，以保留设置和待办。
+
 ## 自动化部署说明（参考 KeyCat 发布流程）
 
-本仓库已配置两套 GitHub Actions 工作流：
+本仓库的打包发布和展示页部署由两套 GitHub Actions 工作流负责：
 
 1. **自动打包发布（`.github/workflows/release.yml`）**：
-   - 推送任意 `v*` 标签（例如 `git tag v1.0.0 && git push origin v1.0.0`）或在 Actions 页面手动触发。
-   - 自动在 `windows-latest` 上执行 PyInstaller 打包、压缩绿色版 `.zip`、用 Inno Setup 生成 `GogaPet-Windows-Setup.exe`，并自动创建对应版本的 **GitHub Release** 附上两个下载产物。
+   - 推送任意 `v*` 标签（例如 `git tag v1.9.1 && git push origin v1.9.1`）或在 Actions 页面手动触发。
+   - 自动在 `windows-latest` 上执行 PyInstaller 打包、压缩绿色版 `.zip`、用 Inno Setup 生成 `AyuanPet-Windows-Setup.exe`，并自动创建对应版本的 **GitHub Release** 附上两个下载产物。
 2. **GitHub Pages 下载展示页（`.github/workflows/pages.yml`）**：
-   - 推送到 `main` 分支后自动部署 `docs/` 目录到 GitHub Pages（`https://zhx-ic.github.io/goga-pet/`）。
+   - 将 `docs/`、`assets/` 或 Pages 工作流的变更推送到 `main` 分支时，自动部署 `docs/` 目录到 GitHub Pages。
    - 在仓库 **Settings → Pages → Build and deployment → Source** 中选择 **GitHub Actions** 即可启用。
 
 ---
@@ -181,10 +191,10 @@ python main.py --check                      # 逐项自检
 两种原因：① 装的是 **32 位** Python（PyQt6 / numpy 没有 32 位 wheel）；② Python 版本不在 wheel 支持范围内。装 64 位的 **Python 3.12** 最稳，然后 `setup.ps1 -Recreate` 重建虚拟环境。
 
 **`qt.qpa.plugin: Could not find the Qt platform plugin "windows"`？**  
-打包产物缺 `platforms/qwindows.dll`，或系统设置了 `QT_QPA_PLATFORM`/`QT_PLUGIN_PATH` 指向别处。先清掉这两个环境变量再运行；用官方 Release 包时可用 `GogaPet.exe --check` 定位（打包脚本现在会强制校验该文件存在，CI 也会跑一遍产物冒烟测试）。
+打包产物缺 `platforms/qwindows.dll`，或系统设置了 `QT_QPA_PLATFORM`/`QT_PLUGIN_PATH` 指向别处。先清掉这两个环境变量再运行；使用成品包时，在程序目录运行 `.\阿缘桌宠.exe --check`，在数据目录查看 `env-check.txt`。
 
 **双击后没反应/闪退？**  
-程序会把未捕获异常写到 `logs/goga-crash.log`（绿色版在程序目录，安装版在 `%LOCALAPPDATA%\GogaPet\logs\`）。也可以临时用 `python main.py` 或 `GogaPet.exe --selftest` 看输出。
+程序会把未捕获异常写到 `logs/goga-crash.log`（默认在程序目录，程序目录不可写时保存在 `%LOCALAPPDATA%\GogaPet\logs\`）。从源码运行时可用 `python main.py` 查看输出。使用成品包时，在程序目录运行 `.\阿缘桌宠.exe --selftest`，在数据目录查看 `self-test.txt`。
 
 **装到 `Program Files` 后设置不保存？**  
 程序目录不可写时会自动把 `settings.json` / `todos.json` 回退到 `%LOCALAPPDATA%\GogaPet\config\`，`--check` 里会显示实际使用的数据目录。安装包默认「仅为我安装」，装到 `%LOCALAPPDATA%\Programs`，一般没有这个问题。
@@ -193,7 +203,7 @@ python main.py --check                      # 逐项自检
 个人开源项目未购买商业代码签名证书，首次运行可能被 SmartScreen 拦截。点击「更多信息 → 仍要运行」即可；若不放心，可以直接审阅源码并按上方步骤从源码运行或自行打包。
 
 **玩某些游戏时桌宠对按键没反应？**  
-部分游戏以管理员身份运行，Windows UIPI 机制会隔离普通权限进程对高权限窗口的全局按键检测。以管理员身份运行 `GogaPet.exe` 即可恢复响应；独占全屏游戏会覆盖置顶窗口，建议将游戏设为「无边框窗口」模式。
+部分游戏以管理员身份运行，Windows UIPI 机制会隔离普通权限进程对高权限窗口的全局按键检测。以管理员身份运行 `阿缘桌宠.exe` 即可恢复响应；独占全屏游戏会覆盖置顶窗口，建议将游戏设为「无边框窗口」模式。
 
 **它会记录我打的字或者联网上传数据吗？**  
 不会。程序只通过 Windows `GetAsyncKeyState` 和 `GetCursorPos` 在本地轮询按键/鼠标状态来切换动画和绘制瞬时键帽气泡，**不包含任何网络请求代码**，也不会把按键内容写入磁盘。
@@ -202,5 +212,6 @@ python main.py --check                      # 逐项自检
 
 ## 致谢与开源许可
 
+- 阿缘桌宠基于 [zhx-ic 的咕咕嘎嘎视频桌宠（GogaPet）](https://github.com/zhx-ic/goga-pet) 开发，感谢原作者和贡献者。
 - 桌面交互灵感与发布/展示方式参考了优秀的桌面宠物项目 [ElloboDK/KeyCat](https://github.com/ElloboDK/KeyCat)。
 - 本项目代码采用 [MIT License](LICENSE) 开源，欢迎 Star、Issue 与 PR！

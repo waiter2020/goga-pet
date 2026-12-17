@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>咕咕嘎嘎视频桌宠 (GogaPet) — 免费开源 Windows 视频桌宠</title>
-  <meta name="description" content="一只住在你 Windows 桌面上的咕咕嘎嘎视频桌宠：陪你打字、晃鼠标、回车拍桌、上下班倒计时与今日待办，完全本地运行、免费开源。" />
-  <link rel="icon" href="./assets/app_icon.ico" />
+  <title>阿缘桌宠 — 免费开源 Windows 视频桌宠</title>
+  <meta name="description" content="一只住在你 Windows 桌面上的阿缘桌宠：陪你打字、晃鼠标、回车拍桌、上下班倒计时与今日待办，完全本地运行、免费开源。" />
+  <link rel="icon" type="image/png" href="./ayuan.png" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
@@ -15,16 +15,16 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#">
-        <span class="brand-badge">🐷</span>
-        <span class="brand-name">咕咕嘎嘎视频桌宠</span>
-        <span class="brand-tag" id="version-badge">v1.2.2</span>
+        <img src="./ayuan.png" width="34" height="34" alt="" />
+        <span class="brand-name">阿缘桌宠</span>
+        <span class="brand-tag" title="源码版本">v1.9.1</span>
       </a>
       <nav class="nav-links">
         <a href="#playground">在线逗它</a>
         <a href="#features">核心功能</a>
-        <a href="#download">立即下载</a>
+        <a href="#download">下载与安装</a>
         <a href="#faq">常见问题</a>
-        <a class="nav-github" href="https://github.com/zhx-ic/goga-pet" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-github" href="https://github.com/waiter2020/goga-pet" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
@@ -34,20 +34,20 @@
       <div class="container hero-grid">
         <div class="hero-copy">
           <div class="pill-badge">✨ Windows 免费开源 · 100% 本地零联网</div>
-          <h1>一只陪你敲代码的<br /><span class="accent">咕咕嘎嘎</span>视频桌宠</h1>
+          <h1>一只陪你敲代码的<br /><span class="accent">阿缘桌宠</span></h1>
           <p class="hero-desc">
             你敲键盘，它也伸手疯狂打字并冒出小键帽；你晃鼠标，它跟着滑动；按下回车直接拍桌庆祝；
             单击打开奶油风上下班倒计时，双击记下今日待办。
           </p>
 
           <div class="cta-row">
-            <a class="btn btn-primary" id="btn-setup" href="https://github.com/zhx-ic/goga-pet/releases/latest/download/GogaPet-Windows-Setup.exe">
-              <span>⬇️ 下载 Windows 安装包</span>
-              <small id="setup-meta">Setup.exe · 推荐</small>
+            <a class="btn btn-primary" id="btn-setup" href="https://github.com/waiter2020/goga-pet/releases">
+              <span>⬇️ Windows 安装包</span>
+              <small id="setup-meta">查看发布页 · 推荐</small>
             </a>
-            <a class="btn btn-secondary" id="btn-portable" href="https://github.com/zhx-ic/goga-pet/releases/latest/download/GogaPet-Windows-Portable.zip">
-              <span>📦 下载绿色免安装版</span>
-              <small id="portable-meta">Portable.zip</small>
+            <a class="btn btn-secondary" id="btn-portable" href="https://github.com/waiter2020/goga-pet/releases">
+              <span>📦 绿色免安装版</span>
+              <small id="portable-meta">查看发布页</small>
             </a>
           </div>
 
@@ -73,7 +73,7 @@
 
           <div class="pet-stage" id="pet-stage" tabindex="0" aria-label="交互式桌宠演示区域，试着敲击键盘或移动鼠标">
             <div class="bubble-layer" id="bubble-layer"></div>
-            <img id="pet-img" class="pet-img" src="./assets/skins/piggy/idle.webp" alt="咕咕嘎嘎视频桌宠动态预览" />
+            <img id="pet-img" class="pet-img" src="./assets/skins/piggy/idle.webp" alt="阿缘桌宠动态预览" />
             <div class="stage-hint">💡 直接敲键盘 / 晃鼠标 / 按 Enter 试试看！</div>
           </div>
 
@@ -127,30 +127,30 @@
         <div class="download-box">
           <div class="download-info">
             <h2>准备好领养它了吗？</h2>
-            <p>提供两种 Windows 获取方式，也可以直接克隆源码运行或自行打包。</p>
+            <p>可在发布页查找 Windows 安装包和绿色版。若还没有成品包，可按下方步骤从源码运行。</p>
             <div class="release-notes-link">
-              当前版本：<strong id="release-version">Latest Release</strong>
-              · <a href="https://github.com/zhx-ic/goga-pet/releases" target="_blank" rel="noopener">查看所有发布版本 →</a>
+              <strong id="release-version"></strong>
+              <a href="https://github.com/waiter2020/goga-pet/releases" target="_blank" rel="noopener">查看所有发布版本 →</a>
             </div>
           </div>
 
           <div class="download-cards">
-            <a class="dl-card dl-primary" id="card-setup" href="https://github.com/zhx-ic/goga-pet/releases/latest/download/GogaPet-Windows-Setup.exe">
+            <a class="dl-card dl-primary" id="card-setup" href="https://github.com/waiter2020/goga-pet/releases">
               <div class="dl-title">🪟 Windows 安装包（推荐）</div>
-              <div class="dl-file">GogaPet-Windows-Setup.exe</div>
+              <div class="dl-file">AyuanPet-Windows-Setup.exe</div>
               <div class="dl-desc">支持「仅为我安装」（免管理员权限），可选创建桌面快捷方式与开机自启。</div>
             </a>
 
-            <a class="dl-card" id="card-portable" href="https://github.com/zhx-ic/goga-pet/releases/latest/download/GogaPet-Windows-Portable.zip">
+            <a class="dl-card" id="card-portable" href="https://github.com/waiter2020/goga-pet/releases">
               <div class="dl-title">📦 绿色免安装压缩包</div>
-              <div class="dl-file">GogaPet-Windows-Portable.zip</div>
-              <div class="dl-desc">解压后双击 GogaPet.exe 即开即用，不写注册表，配置存在同目录 config/。</div>
+              <div class="dl-file">AyuanPet-Windows-Portable.zip</div>
+              <div class="dl-desc">完整解压后双击 <code>阿缘桌宠.exe</code> 即可运行，配置默认保存在同目录的 <code>config/</code>。</div>
             </a>
           </div>
 
           <div class="code-box">
             <div class="code-title">或者从源码运行（Windows + Python 3.10+ 64 位）</div>
-            <pre><code>git clone https://github.com/zhx-ic/goga-pet.git
+            <pre><code>git clone https://github.com/waiter2020/goga-pet.git
 cd goga-pet
 powershell -ExecutionPolicy Bypass -File setup.ps1
 
@@ -189,7 +189,7 @@ python -m venv .venv
 
           <details class="faq-item">
             <summary>双击 exe 没反应，或者窗口一闪就没了？</summary>
-            <p>绿色包里运行 <code>GogaPet.exe --check</code> 可以看到环境自检结果；崩溃信息写在同目录 <code>logs\goga-crash.log</code>。如果程序装在 Program Files 等只读目录，配置会自动改存到 <code>%LOCALAPPDATA%\GogaPet</code>，不需要管理员权限。</p>
+            <p>在绿色版程序目录运行 <code>.\阿缘桌宠.exe --check</code>，然后打开 <code>env-check.txt</code> 查看自检结果。崩溃信息写在同目录 <code>logs\goga-crash.log</code>。如果程序装在 Program Files 等只读目录，配置会自动改存到 <code>%LOCALAPPDATA%\GogaPet</code>，不需要管理员权限。</p>
           </details>
 
           <details class="faq-item">
@@ -199,7 +199,7 @@ python -m venv .venv
 
           <details class="faq-item">
             <summary>玩某些全屏游戏时桌宠不动或被遮挡？</summary>
-            <p>以管理员身份运行的游戏会屏蔽普通权限程序的全局按键检测，右键以管理员身份启动 GogaPet 即可恢复；独占全屏游戏会覆盖置顶窗口，建议将游戏改为「无边框窗口」模式。</p>
+            <p>以管理员身份运行的游戏会屏蔽普通权限程序的全局按键检测，右键以管理员身份启动阿缘桌宠即可恢复。独占全屏游戏会覆盖置顶窗口，建议将游戏改为「无边框窗口」模式。</p>
           </details>
         </div>
       </div>
@@ -208,7 +208,7 @@ python -m venv .venv
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>Made with ❤️ by <a href="https://github.com/zhx-ic" target="_blank" rel="noopener">zhx-ic</a> · MIT License</p>
+      <p>基于 <a href="https://github.com/zhx-ic/goga-pet" target="_blank" rel="noopener">zhx-ic 的 GogaPet</a> 开发 · MIT License</p>
       <p>灵感与发布体验致敬 <a href="https://github.com/ElloboDK/KeyCat" target="_blank" rel="noopener">ElloboDK/KeyCat</a></p>
     </div>
   </footer>

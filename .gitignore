@@ -10,6 +10,12 @@ env/
 _build/
 build/
 dist/
+dist-private/
+_build-private/
+assets/skins/blossom/
+**/surface.bin
+codex-clipboard-*
+node_modules/
 *.spec
 *.exe
 *.zip
@@ -20,6 +26,7 @@ config/settings.json
 config/todos.json
 logs/
 env-check.txt
+self-test.txt
 *.log
 assets/_debug/
 raw_videos/

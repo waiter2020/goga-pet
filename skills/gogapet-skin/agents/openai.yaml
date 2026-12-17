@@ -1,0 +1,4 @@
+interface:
+  display_name: "阿缘桌宠皮肤制作"
+  short_description: "制作和替换写实桌宠皮肤，验证六组动作与透明边缘，打包私人安装版"
+  default_prompt: "使用 $gogapet-skin 为阿缘桌宠制作或替换角色皮肤，并检查动作、生成预览和安装包。"

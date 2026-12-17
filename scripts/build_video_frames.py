@@ -1,5 +1,5 @@
 """
-High-precision frame-by-frame video matting for VideoPet (粉色小猪咕咕嘎嘎双视频桌宠).
+High-precision frame-by-frame video matting for 阿缘桌宠.
 Uses:
   - Per-frame gradient backdrop estimation
   - Chrominance + Lab trimap + Guided Filter soft fur matting (preserves fine piggy fleece!)

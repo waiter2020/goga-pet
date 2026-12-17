@@ -1,12 +1,17 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.9.1"
 #endif
 
-#define MyAppName "咕咕嘎嘎视频桌宠"
-#define MyAppEnName "GogaPet"
-#define MyAppPublisher "zhx-ic"
-#define MyAppURL "https://github.com/zhx-ic/goga-pet"
-#define MyAppExeName "GogaPet.exe"
+#define MyAppName "阿缘桌宠"
+#define MyAppPublisher "waiter2020"
+#define MyAppURL "https://github.com/waiter2020/goga-pet"
+#define MyAppExeName "阿缘桌宠.exe"
+
+#ifdef PrivateBuild
+  #define BundleDir "..\dist-private\阿缘桌宠"
+#else
+  #define BundleDir "..\dist\阿缘桌宠"
+#endif
 
 [Setup]
 AppId={{8C9B6E4A-2D3F-4E7B-9A1C-5F0D2E8B4A11}
@@ -17,12 +22,23 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
-DefaultDirName={autopf}\{#MyAppEnName}
+DefaultDirName={autopf}\{#MyAppName}
+UsePreviousAppDir=yes
 DefaultGroupName={#MyAppName}
+UsePreviousGroup=no
 AllowNoIcons=yes
 LicenseFile=..\LICENSE
+VersionInfoProductName={#MyAppName}
+VersionInfoDescription={#MyAppName} 安装程序
+VersionInfoVersion={#MyAppVersion}
+VersionInfoTextVersion={#MyAppVersion}
+#ifdef PrivateBuild
+OutputDir=..\dist-private
+OutputBaseFilename=阿缘桌宠-安装包
+#else
 OutputDir=..\dist
-OutputBaseFilename=GogaPet-Windows-Setup
+OutputBaseFilename=AyuanPet-Windows-Setup
+#endif
 SetupIconFile=..\assets\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -43,28 +59,46 @@ RestartApplications=no
 SetupLogging=yes
 
 [Languages]
+#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
+Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#endif
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional options:"
-Name: "autostart"; Description: "Start GogaPet automatically when Windows starts"; GroupDescription: "Additional options:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "autostart"; Description: "{cm:AutoStartProgram,{#MyAppName}}"; GroupDescription: "{cm:AutoStartProgramGroupDescription}"; Flags: unchecked
+
+[InstallDelete]
+; 仅清理旧版主程序及其默认快捷方式，保留安装目录和用户配置。
+Type: files; Name: "{app}\GogaPet.exe"
+Type: files; Name: "{autodesktop}\咕咕嘎嘎视频桌宠.lnk"
+Type: files; Name: "{autoprograms}\咕咕嘎嘎视频桌宠\咕咕嘎嘎视频桌宠.lnk"
+Type: files; Name: "{autoprograms}\咕咕嘎嘎视频桌宠\咕咕嘎嘎视频桌宠 环境自检.lnk"
+Type: files; Name: "{autoprograms}\咕咕嘎嘎视频桌宠\{cm:UninstallProgram,咕咕嘎嘎视频桌宠}.lnk"
+Type: dirifempty; Name: "{autoprograms}\咕咕嘎嘎视频桌宠"
+#ifdef WardrobeBuild
+; 从旧版升级时只清理旧版共享夜间动画。新版每套服装均自带夜间动画。
+Type: files; Name: "{app}\_internal\assets\offwork.webp"
+Type: files; Name: "{app}\_internal\assets\offwork_sleep.webp"
+#endif
 
 [Files]
-; 整包来自 PyInstaller 产物（含 _internal 里的 Python 运行时与全部依赖），
-; 目标机器无需预装 Python / PyQt6 / OpenCV。
-Source: "..\dist\GogaPet\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 仅复制程序和运行资源，防止自测或本地运行生成的 config、logs 覆盖用户数据。
+Source: "{#BundleDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BundleDir}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\{#MyAppName} 环境自检"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--check"; Flags: runminimized
-Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
+; 沿用原有启动项的内部键名，以便覆盖升级时更新路径。
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "GogaPet"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; 只清理运行日志；config\ 里的用户设置保留，便于重装后继续使用

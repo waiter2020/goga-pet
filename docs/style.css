@@ -94,17 +94,6 @@ body {
   font-size: 18px;
 }
 
-.brand-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 12px;
-  background: var(--pink-soft);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-}
-
 .brand-tag {
   font-size: 12px;
   font-weight: 700;

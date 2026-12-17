@@ -1,4 +1,4 @@
-"""Environment self-check for GogaPet (咕咕嘎嘎视频桌宠).
+"""Environment self-check for 阿缘桌宠.
 
 This module is deliberately free of third-party imports at module scope, so the
 diagnostics always run — even on a machine where nothing has been installed yet:
@@ -18,6 +18,8 @@ import platform
 import sys
 from dataclasses import dataclass
 
+from . import APP_NAME
+
 MIN_PYTHON: tuple[int, int] = (3, 10)
 RECOMMENDED_PYTHON = "3.12"
 
@@ -28,23 +30,23 @@ REQUIRED_MODULES: tuple[tuple[str, str, str], ...] = (
     ("PIL", "Pillow", "WebP 动画解码"),
 )
 
-# Relative to the assets directory.
+SKIN_IDS = ("piggy", "bear", "christmas", "christmas_sweater", "suit", "goga_king")
+PERSONAL_SKIN = "blossom"
+DAY_CLIPS = ("idle", "typing", "mouse", "slam")
+NIGHT_CLIPS = ("offwork", "offwork_sleep")
+PORTRAIT_FILES = ("meta.json", "poster.webp", *(f"{tag}.webp" for tag in DAY_CLIPS + NIGHT_CLIPS))
+
+# The public bundle and the original single-portrait bundle share the night clips.
 REQUIRED_ASSETS: tuple[str, ...] = (
     "app_icon.ico",
     "offwork.webp",
     "offwork_sleep.webp",
-    os.path.join("skins", "piggy", "idle.webp"),
-    os.path.join("skins", "piggy", "meta.json"),
-    os.path.join("skins", "bear", "idle.webp"),
-    os.path.join("skins", "bear", "meta.json"),
-    os.path.join("skins", "christmas", "idle.webp"),
-    os.path.join("skins", "christmas", "meta.json"),
-    os.path.join("skins", "christmas_sweater", "idle.webp"),
-    os.path.join("skins", "christmas_sweater", "meta.json"),
-    os.path.join("skins", "suit", "idle.webp"),
-    os.path.join("skins", "suit", "meta.json"),
-    os.path.join("skins", "goga_king", "idle.webp"),
-    os.path.join("skins", "goga_king", "meta.json"),
+    *(os.path.join("skins", skin, name) for skin in SKIN_IDS for name in ("idle.webp", "meta.json")),
+)
+WARDROBE_ASSETS = (
+    "app_icon.ico",
+    *(os.path.join("skins", skin, name) for skin in (PERSONAL_SKIN, *SKIN_IDS)
+      for name in (*PORTRAIT_FILES, "surface.bin")),
 )
 
 INSTALL_HINT = (
@@ -59,9 +61,9 @@ INSTALL_HINT = (
 FROZEN_HINT = (
     "这个可执行文件是绿色版，正常机器上不需要额外安装任何环境。\n"
     "出现上面的错误通常意味着压缩包没有解压完整：\n"
-    "    1. 请先把整个 zip 完整解压到一个文件夹，再双击其中的 GogaPet.exe；\n"
+    f"    1. 请先把整个 zip 完整解压到一个文件夹，再双击其中的 {APP_NAME}.exe。\n"
     "    2. 不要在压缩包预览窗口里直接运行，也不要只复制 exe 一个文件；\n"
-    "    3. 若仍然失败，改用安装版 GogaPet-Windows-Setup.exe，或重新下载。\n"
+    f"    3. 若仍然失败，请重新下载或使用 {APP_NAME} 安装包。\n"
     "同目录下的 env-check.txt / logs\\ 里有完整诊断信息（可提交 issue）。"
 )
 
@@ -160,9 +162,15 @@ def check_platform() -> Row:
     return Row("操作系统", f"{platform.system()} {platform.release()}", ok=True)
 
 
+def has_wardrobe(skins_dir: str) -> bool:
+    # A single portrait mesh under blossom also exists in 1.8 bundles.
+    return any(os.path.isfile(os.path.join(skins_dir, skin, "surface.bin")) for skin in SKIN_IDS)
+
+
 def check_assets(root: str | None = None) -> Row:
     assets = os.path.join(root or resource_dir(), "assets")
-    missing = [rel for rel in REQUIRED_ASSETS if not os.path.isfile(os.path.join(assets, rel))]
+    required = WARDROBE_ASSETS if has_wardrobe(os.path.join(assets, "skins")) else REQUIRED_ASSETS
+    missing = [rel for rel in required if not os.path.isfile(os.path.join(assets, rel))]
     if missing:
         preview = "、".join(missing[:4]) + ("…" if len(missing) > 4 else "")
         return Row("资源文件", f"缺少 {len(missing)} 个：{preview}", ok=False)
@@ -224,7 +232,7 @@ def _pad(text: str, width: int) -> str:
 
 def render(rows: list[Row]) -> str:
     width = max(_display_width(r.label) for r in rows)
-    lines = ["", "GogaPet 环境自检 / environment self-check", "=" * 46]
+    lines = ["", f"{APP_NAME} 环境自检 / environment self-check", "=" * 46]
     for row in rows:
         mark = "[ OK ]" if row.ok else ("[FAIL]" if row.fatal else "[WARN]")
         lines.append(f"{mark} {_pad(row.label, width)}  {row.detail}")

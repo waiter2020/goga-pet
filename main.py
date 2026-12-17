@@ -1,4 +1,4 @@
-"""Entry point for GogaPet / 咕咕嘎嘎视频桌宠.
+"""Entry point for 阿缘桌宠.
 
 Every third-party import happens *after* the environment preflight, so a missing
 or broken package produces one clear, actionable message instead of a raw
@@ -11,18 +11,17 @@ import faulthandler
 import os
 import sys
 
-from src import env_check
+from src import APP_NAME, env_check
 
-APP_NAME = "GogaPet"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.9.1"
 MUTEX_NAME = "Global\\VideoPet_SingleInstance_v1"
 
-USAGE = """GogaPet — 咕咕嘎嘎视频桌宠
+USAGE = f"""{APP_NAME}
 
 用法:
   python main.py            启动桌宠
   python main.py --check    检查运行环境（缺依赖、缺资源、目录不可写）
-  python main.py --selftest 启动窗口 2 秒后自动退出，用于打包/CI 冒烟验证
+  python main.py --selftest 启动窗口并检查动作素材，完成后自动退出
   python main.py --version  打印版本
   python main.py --help     显示本帮助
 """
@@ -59,7 +58,7 @@ def _install_crash_handler() -> None:
         log_file = open(log_path, "a", encoding="utf-8", buffering=1)
         if is_new:
             log_file.write(
-                "# GogaPet 崩溃日志：程序正常运行时本文件只有这两行说明，\n"
+                f"# {APP_NAME} 崩溃日志：程序正常运行时本文件只有这两行说明，\n"
                 "# 一旦出现 Python 异常或原生崩溃，堆栈会追加在下面。\n"
             )
     except Exception:
@@ -110,29 +109,87 @@ def _report_missing_dependencies(missing: list[tuple[str, str]]) -> int:
     return 2
 
 
+def _create_application():
+    from PyQt6.QtGui import QIcon
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(APP_VERSION)
+    app.setWindowIcon(QIcon(os.path.join(env_check.resource_dir(), "assets", "app_icon.ico")))
+    app.setQuitOnLastWindowClosed(False)
+    return app
+
+
 def _run_self_test() -> int:
-    """Build the real window for ~2 seconds and exit — proves the packaged bundle works.
+    """Exercise the real window and wait for its asynchronous decoder.
 
     Used by the build script and CI, which cannot eyeball a GUI.
     """
+    import time
+
     from PyQt6.QtCore import QTimer
-    from PyQt6.QtWidgets import QApplication
+    from src.video_pet import DAY_CLIPS, NIGHT_CLIPS, PERSONAL_SKIN, VideoPetWidget
 
-    from src.video_pet import VideoPetWidget
+    app = _create_application()
+    paints: list[float] = []
 
-    app = QApplication(sys.argv)
-    app.setQuitOnLastWindowClosed(False)
-    pet = VideoPetWidget()
+    class MeasuredPet(VideoPetWidget):
+        def paintEvent(self, event) -> None:
+            super().paintEvent(event)
+            paints.append(time.perf_counter())
+
+    pet = MeasuredPet()
     pet.show()
-    QTimer.singleShot(2500, pet.quit_app)
+    # On slower disks the poster can appear well before the first real frame.
+    # A fallback must not make a damaged personal build pass its smoke test.
+    initial_skin = pet._skin_id
+    portrait = pet._portrait
+    bundled = os.path.join(env_check.resource_dir(), "assets", "skins")
+    private_expected = os.path.isdir(os.path.join(bundled, PERSONAL_SKIN))
+    wardrobe = env_check.has_wardrobe(bundled) or any(
+        info["portrait"] and info["id"] != PERSONAL_SKIN for info in pet.skins_info
+    )
+    probe = QTimer(app)
+    probe.setInterval(100)
+
+    def finish_when_loaded() -> None:
+        if pet._loader is not None and pet._loader.isFinished():
+            probe.stop()
+            # Measure completed Qt paints after decoding, independent of clip fps.
+            paints.clear()
+            QTimer.singleShot(2000 if portrait else 100, pet.quit_app)
+
+    probe.timeout.connect(finish_when_loaded)
+    probe.start()
+    QTimer.singleShot(30000, pet.quit_app)
     app.exec()
 
     skins = [info.get("id", "?") for info in getattr(pet, "skins_info", [])]
     frames = len(getattr(pet, "idle_arrs", []) or [])
-    ok = bool(skins) and frames > 0
+    counts = {tag: len(getattr(pet, f"{tag}_frames")) for tag in (*DAY_CLIPS, *NIGHT_CLIPS)}
+    ok = bool(skins) and pet._skin_id == initial_skin and all(counts.values())
+    ok = ok and pet.windowTitle() == APP_NAME and pet.tray.toolTip().startswith(APP_NAME)
+    ok = ok and not app.windowIcon().pixmap(32).isNull() and not pet.tray.icon().pixmap(16).isNull()
+    if wardrobe:
+        ok = ok and portrait and pet.mouse_tracking and set(skins) == {PERSONAL_SKIN, *env_check.SKIN_IDS}
+    if wardrobe or private_expected:
+        ok = ok and PERSONAL_SKIN in skins and bool(pet.settings.get("blossom_applied"))
+    if portrait:
+        ok = ok and all(counts[tag] > 1 for tag in (*DAY_CLIPS, "offwork"))
+        if wardrobe or private_expected:
+            ok = ok and pet._surface is not None and pet._surface.rendered and all(
+                len(pet._surface.depths[tag]) == count for tag, count in counts.items()
+            )
+    timing = ""
+    if portrait and len(paints) > 1:
+        times = sorted((b - a) * 1000 for a, b in zip(paints, paints[1:]))
+        rate = len(times) / (paints[-1] - paints[0])
+        timing = f"paints={len(paints)} rate={rate:.1f}/s p95={times[int(.95 * len(times))]:.1f}ms "
     env_check.emit(
         f"{APP_NAME} self-test: skin={','.join(skins) or 'none'} idle_frames={frames} "
-        f"-> {'PASS' if ok else 'FAIL'}\n",
+        f"active={pet._skin_id} frames={counts} surface={bool(pet._surface and pet._surface.rendered)} "
+        f"{timing}-> {'PASS' if ok else 'FAIL'}\n",
         filename="self-test.txt",
     )
     return 0 if ok else 1
@@ -163,8 +220,6 @@ def main(argv: list[str] | None = None) -> int:
     if "--selftest" in args:
         return _run_self_test()
 
-    from PyQt6.QtWidgets import QApplication
-
     from src.video_pet import VideoPetWidget
 
     if not _ensure_single_instance():
@@ -172,10 +227,7 @@ def main(argv: list[str] | None = None) -> int:
 
     _install_crash_handler()
 
-    app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
-    app.setApplicationVersion(APP_VERSION)
-    app.setQuitOnLastWindowClosed(False)
+    app = _create_application()
     pet = VideoPetWidget()
     pet.show()
     return app.exec()

@@ -14,12 +14,12 @@ End If
 On Error Resume Next
 WshShell.Run """" & py & """ """ & scriptDir & "\main.py""", 0, False
 If Err.Number <> 0 Then
-    MsgBox "无法启动 GogaPet（找不到可用的 Python 环境）。" & vbCrLf & vbCrLf & _
-           "请在同一目录执行：" & vbCrLf & _
+    ' WSH 按系统代码页读取脚本，使用 Unicode 转义显示“阿缘桌宠”和安装提示。
+    appName = Unescape("%u963F%u7F18%u684C%u5BA0")
+    MsgBox Unescape("%u672A%u627E%u5230 Python%u3002%u8BF7%u5728%u9879%u76EE%u76EE%u5F55%u8FD0%u884C") & vbCrLf & vbCrLf & _
            "    powershell -ExecutionPolicy Bypass -File setup.ps1" & vbCrLf & vbCrLf & _
-           "脚本会自动创建 .venv 并安装依赖。" & vbCrLf & _
-           "或直接下载绿色免安装版 / 安装包：" & vbCrLf & _
-           "    https://github.com/zhx-ic/goga-pet/releases", _
-           vbExclamation, "GogaPet"
+           Unescape("%u6216%u67E5%u770B%u5DF2%u53D1%u5E03%u7684%u5B89%u88C5%u5305") & vbCrLf & _
+           "    https://github.com/waiter2020/goga-pet/releases", _
+           vbExclamation, appName
 End If
 On Error GoTo 0

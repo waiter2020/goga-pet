@@ -3,24 +3,25 @@ VideoPet: Silky-smooth frameless transparent multi-state video desktop pet.
 Priority hierarchy (strict):
   1. Enter desk-slam (one-shot, highest priority)
   2. Keyboard typing (strictly higher priority than mouse movement!)
-  3. Mouse movement (plays mouse-wiggling video when moving mouse without typing)
+  3. Mouse movement (reach for the mouse, then track the pointer)
   4. Idle (resting loop)
 
-Uses a silhouette-matched Finite State Machine (FSM) so hands NEVER ghost or teleport:
-  - Pose OUT (hands on keyboard sides): idle[0..96], mouse[0..96], typing[0], slam[0..21]
-  - Pose IN  (hands over keyboard mid): typing[16..96], slam[30..42]
-  - Real video bridge OUT <-> IN      : typing[0..16] forward / backward
+The opening frames of each typing clip move the hands onto the keyboard.
+Skin metadata sets the first looping frame and the pose after the desk slam.
 """
 
 from __future__ import annotations
 
 import ctypes
 import json
+import logging
 import math
 import os
 import random
 import sys
+import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,11 +33,13 @@ from PyQt6.QtGui import (
     QActionGroup,
     QBrush,
     QColor,
+    QCursor,
     QFont,
     QFontMetricsF,
     QIcon,
     QImage,
     QPainter,
+    QPainterPath,
     QPen,
     QPixmap,
 )
@@ -52,7 +55,12 @@ from PyQt6.QtWidgets import (
     QWidgetAction,
 )
 
-from .env_check import data_dir as _env_data_dir, resource_dir as _env_resource_dir
+from . import APP_NAME
+from .env_check import (
+    DAY_CLIPS, NIGHT_CLIPS, PERSONAL_SKIN, PORTRAIT_FILES, SKIN_IDS,
+    data_dir as _env_data_dir, has_wardrobe, resource_dir as _env_resource_dir,
+)
+from .surface import PortraitSurface, screen_target
 from .todo_dialog import TodoWindow
 from .work_timer import WorkTimerCard
 
@@ -67,6 +75,8 @@ ICON_PATH = os.path.join(RESOURCE_DIR, "assets", "app_icon.ico")
 CONFIG_DIR = os.path.join(DATA_DIR, "config")
 SETTINGS_PATH = os.path.join(CONFIG_DIR, "settings.json")
 TODOS_PATH = os.path.join(CONFIG_DIR, "todos.json")
+
+PORTRAIT_RIG = "blossom-v6"
 
 
 class POINT(ctypes.Structure):
@@ -189,7 +199,6 @@ class GlobalInputDetector:
         pt = POINT()
         self._user32.GetCursorPos(ctypes.byref(pt))
         self._prev_cursor = (pt.x, pt.y)
-        self._mouse_accum = 0.0
         # Drain initial mouse button latch bits
         for mvk in (VK_LBUTTON, VK_RBUTTON, VK_MBUTTON):
             self._user32.GetAsyncKeyState(mvk)
@@ -240,24 +249,15 @@ class GlobalInputDetector:
                 prefix = "⇧"
             pressed_events.append((f"{prefix}{base_label}", norm_x))
 
-        # Responsive mouse movement detector: catches both fast flicks (>=2px/tick)
-        # AND slow gentle drags/trackpad glides via a short-term accumulator (>=3px total).
+        # Measure from the last accepted position. Slow trackpad moves often
+        # have several unchanged polls between one-pixel steps.
         pt = POINT()
         self._user32.GetCursorPos(ctypes.byref(pt))
         dx = pt.x - self._prev_cursor[0]
         dy = pt.y - self._prev_cursor[1]
-        self._prev_cursor = (pt.x, pt.y)
-        step_dist = math.hypot(dx, dy)
-        if step_dist > 0.0:
-            self._mouse_accum += step_dist
-        else:
-            self._mouse_accum *= 0.72
-            if self._mouse_accum < 0.25:
-                self._mouse_accum = 0.0
-
-        mouse_moved = (step_dist >= 2.0) or (self._mouse_accum >= 3.0)
+        mouse_moved = dx*dx + dy*dy >= 4
         if mouse_moved:
-            self._mouse_accum = 0.0
+            self._prev_cursor = (pt.x, pt.y)
 
         mouse_clicked = any(
             bool(int(self._user32.GetAsyncKeyState(mvk)) & 0x8001)
@@ -278,7 +278,7 @@ def load_settings() -> dict[str, Any]:
     }
     if os.path.exists(SETTINGS_PATH):
         try:
-            with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
+            with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as f:
                 saved = json.load(f)
             if isinstance(saved, dict):
                 data.update(saved)
@@ -288,20 +288,33 @@ def load_settings() -> dict[str, Any]:
 
 
 def save_settings(settings: dict[str, Any]) -> None:
-    os.makedirs(CONFIG_DIR, exist_ok=True)
+    # A failed write during the first-launch skin migration must not truncate
+    # the previous installation's settings.
+    tmp_path = None
     try:
-        with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_DIR, delete=False) as f:
+            tmp_path = f.name
             json.dump(settings, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+        os.replace(tmp_path, SETTINGS_PATH)
+    except (OSError, TypeError, ValueError):
+        logging.exception("Could not save settings")
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
-def _rgba_to_premult(rgba: np.ndarray) -> np.ndarray:
-    """Fast integer premultiplication (avoids slow float32 allocations on startup)."""
-    out = rgba.copy()
-    a16 = rgba[:, :, 3:4].astype(np.uint16)
-    out[:, :, :3] = ((rgba[:, :, :3].astype(np.uint16) * a16 + 127) // 255).astype(np.uint8)
-    return out
+def _premultiplied_frame(frame: Image.Image) -> np.ndarray:
+    """Use Qt's native premultiplication in the loader, never QPixmap off the UI thread."""
+    w, h = frame.size
+    pixels = (frame if frame.mode == "RGBA" else frame.convert("RGBA")).tobytes()
+    image = QImage(pixels, w, h, w * 4, QImage.Format.Format_RGBA8888)
+    premult = image.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
+    # Own the pixels past the lifetime of the temporary QImage.
+    data = premult.constBits().asstring(premult.sizeInBytes())
+    return np.frombuffer(data, dtype=np.uint8).reshape(h, w, 4)
 
 
 _FADE_SCALE = 256  # weights sum to 256, so uint16 math peaks at 255*256 = 65280 (no overflow)
@@ -326,49 +339,93 @@ def blend_rgba(prev: np.ndarray, cur: np.ndarray, t: float) -> np.ndarray:
     return blended.astype(np.uint8)
 
 
-def _arrays_to_pixmaps(arrays: list[np.ndarray]) -> list[QPixmap]:
-    pms: list[QPixmap] = []
-    for arr in arrays:
-        h, w = arr.shape[:2]
-        qimg = QImage(arr.data, w, h, w * 4, QImage.Format.Format_RGBA8888_Premultiplied)
-        pms.append(QPixmap.fromImage(qimg))
-    return pms
+def _as_pixmap(arr: np.ndarray) -> QPixmap:
+    h, w = arr.shape[:2]
+    qimg = QImage(arr.data, w, h, w * 4, QImage.Format.Format_RGBA8888_Premultiplied)
+    return QPixmap.fromImage(qimg)
+
+
+class _SurfacePixmaps:
+    """Mesh rendering only needs RGBA. Materialize a pixmap on request for previews."""
+
+    def __init__(self, arrays: list[np.ndarray]):
+        self._arrays = arrays
+
+    def __len__(self) -> int:
+        return len(self._arrays)
+
+    def __getitem__(self, index: int) -> QPixmap:
+        return _as_pixmap(self._arrays[index])
+
+
+_Frames = list[QPixmap] | _SurfacePixmaps
 
 
 def load_single_poster(path: str) -> tuple[list[QPixmap], list[np.ndarray]]:
-    im = Image.open(path).convert("RGBA")
-    arr = _rgba_to_premult(np.array(im, dtype=np.uint8))
-    return _arrays_to_pixmaps([arr]), [arr]
+    with Image.open(path) as im:
+        arr = _premultiplied_frame(im)
+    return [_as_pixmap(arr)], [arr]
 
 
-def decode_webp_clip(path: str) -> list[np.ndarray]:
+def decode_webp_clip(path: str, *, interrupted: Callable[[], bool] | None = None) -> list[np.ndarray]:
     arrays: list[np.ndarray] = []
     with Image.open(path) as im:
         n = getattr(im, "n_frames", 1)
         for i in range(n):
+            if interrupted and interrupted():
+                return []
             im.seek(i)
-            rgba = np.array(im.convert("RGBA"), dtype=np.uint8)
-            arrays.append(_rgba_to_premult(rgba))
+            arrays.append(_premultiplied_frame(im))
     return arrays
 
 
 def discover_skins() -> list[dict[str, Any]]:
     skins: list[dict[str, Any]] = []
-    if not os.path.isdir(SKINS_DIR):
-        return skins
-    preferred = ["piggy", "bear", "christmas", "christmas_sweater", "suit", "goga_king"]
-    folders = sorted(os.listdir(SKINS_DIR))
-    ordered = [f for f in preferred if f in folders] + [f for f in folders if f not in preferred]
-    for folder in ordered:
-        sdir = os.path.join(SKINS_DIR, folder)
-        meta_path = os.path.join(sdir, "meta.json")
-        if os.path.isfile(meta_path):
-            try:
-                with open(meta_path, "r", encoding="utf-8") as f:
-                    meta = json.load(f)
-                skins.append({"id": meta.get("id", folder), "name": meta.get("name", folder), "dir": sdir, "meta": meta})
-            except Exception:
-                pass
+    blossom = os.path.join(SKINS_DIR, PERSONAL_SKIN)
+    wardrobe = SKINS_DIR if has_wardrobe(SKINS_DIR) else ""
+    # Keep previews outside the repository. Frozen builds always use their own files.
+    if not getattr(sys, "frozen", False):
+        local = os.getenv("LOCALAPPDATA")
+        default = os.path.join(local, "GogaPet", "skins", PERSONAL_SKIN) if local else ""
+        preview = os.getenv("GOGAPET_PRIVATE_SKIN", default)
+        if preview and os.path.isdir(preview):
+            blossom = preview
+        default = os.path.join(local, "GogaPet", "wardrobe") if local else ""
+        preview = os.getenv("GOGAPET_WARDROBE_DIR", default)
+        if preview and any(os.path.isdir(os.path.join(preview, skin)) for skin in SKIN_IDS):
+            wardrobe = preview
+    if wardrobe:
+        # A missing or damaged outfit must never expose the public character with
+        # the same ID, including while the local collection is still being built.
+        directories = {PERSONAL_SKIN: blossom}
+        directories.update({skin: os.path.join(wardrobe, skin) for skin in SKIN_IDS})
+    else:
+        folders = sorted(os.listdir(SKINS_DIR)) if os.path.isdir(SKINS_DIR) else []
+        ordered = [f for f in SKIN_IDS if f in folders] + [f for f in folders if f not in SKIN_IDS]
+        directories = {folder: os.path.join(SKINS_DIR, folder) for folder in ordered}
+        if os.path.isdir(blossom):
+            directories[PERSONAL_SKIN] = blossom
+    for folder, sdir in directories.items():
+        try:
+            with open(os.path.join(sdir, "meta.json"), encoding="utf-8-sig") as f:
+                meta = json.load(f)
+            if not isinstance(meta, dict):
+                continue
+            skin_id = meta.get("id", folder)
+            if not isinstance(skin_id, str) or not skin_id:
+                continue
+            portrait = skin_id == PERSONAL_SKIN or meta.get("portrait_rig") == PORTRAIT_RIG
+            if wardrobe or folder == PERSONAL_SKIN or portrait:
+                if not portrait or meta.get("id") != folder:
+                    continue
+                if not all(os.path.isfile(os.path.join(sdir, name)) for name in PORTRAIT_FILES):
+                    continue
+                if wardrobe and not os.path.isfile(os.path.join(sdir, "surface.bin")):
+                    continue
+            skins.append({"id": skin_id, "name": str(meta.get("name", folder)),
+                          "dir": sdir, "meta": meta, "portrait": portrait})
+        except (OSError, ValueError):
+            continue
     return skins
 
 
@@ -376,41 +433,54 @@ class ClipLoaderThread(QThread):
     """Decodes animated RGBA WebP clips in the background so the pet window opens & switches skins instantaneously."""
 
     clip_ready = pyqtSignal(int, str, object)
+    load_failed = pyqtSignal(int)
+    loaded = pyqtSignal(int)
 
-    def __init__(self, skin_dir: str, token: int, load_offwork: bool = False, parent: QWidget | None = None) -> None:
+    def __init__(self, info: dict[str, Any], token: int, frame_shape: tuple[int, ...], parent: QWidget) -> None:
         super().__init__(parent)
-        self._skin_dir = skin_dir
+        self._skin_dir = info["dir"]
+        self._portrait = info["portrait"]
+        self._frame_shape = frame_shape
         self._token = token
-        self._load_offwork = load_offwork
 
     def run(self) -> None:
-        for tag in ("idle", "typing", "mouse", "slam"):
+        for tag in (*DAY_CLIPS, *NIGHT_CLIPS):
             if self.isInterruptionRequested():
                 return
             p = os.path.join(self._skin_dir, f"{tag}.webp")
-            if os.path.isfile(p):
-                arrays = decode_webp_clip(p)
+            if not self._portrait and not os.path.isfile(p):
+                if tag not in NIGHT_CLIPS:
+                    continue
+                p = OFFWORK_PATH if tag == "offwork" else OFFWORK_SLEEP_PATH
+            try:
+                arrays = decode_webp_clip(p, interrupted=self.isInterruptionRequested)
                 if self.isInterruptionRequested():
                     return
+                if self._portrait and (not arrays or arrays[0].shape != self._frame_shape):
+                    raise ValueError(f"Invalid {tag} clip dimensions")
                 self.clip_ready.emit(self._token, tag, arrays)
-        if self._load_offwork and os.path.isfile(OFFWORK_PATH):
-            if self.isInterruptionRequested():
-                return
-            arrays = decode_webp_clip(OFFWORK_PATH)
-            if self.isInterruptionRequested():
-                return
-            self.clip_ready.emit(self._token, "offwork", arrays)
+            except Exception:
+                # Qt cannot propagate an exception out of QThread.run().
+                logging.exception("Cannot decode skin clip %s", p)
+                if self._portrait:
+                    self.load_failed.emit(self._token)
+                    return
+        self.loaded.emit(self._token)
+
+
+def _pingpong(index: float, direction: float, step: float, start: float, end: float) -> tuple[float, float]:
+    """Advance a loop without overshooting either key pose."""
+    index += direction * step
+    if index >= end:
+        return end, -1.0
+    if index <= start:
+        return start, 1.0
+    return index, direction
 
 
 class VideoPetWidget(QWidget):
-    # FSM states:
-    #   "idle"            : Pose OUT (idle[0..96] ping-pong)
-    #   "mouse"           : Pose OUT (mouse[0..96] ping-pong, lower priority than typing/slam!)
-    #   "enter_typing"    : Real bridge OUT->IN (typing[0..16] forward)
-    #   "typing"          : Pose IN  (typing[16..96] ping-pong)
-    #   "retract_to_out"  : Real bridge IN->OUT (typing[16..0] backward) -> mouse (if active) else idle
-    #   "retract_to_slam" : Rapid real pull-back IN->OUT (typing[14..0] fast) -> slam[14..]
-    #   "slam"            : One-shot slam[start..42] (ends in Pose IN) -> typing or retract_to_out
+    # Work clips all meet at the same seated pose. Reach for the keyboard
+    # or mouse once, loop while active, then retrace to the shared pose.
 
     def __init__(self) -> None:
         super().__init__()
@@ -421,7 +491,12 @@ class VideoPetWidget(QWidget):
             raise RuntimeError(f"No skins found in {SKINS_DIR}")
 
         cur_skin = str(self.settings.get("skin", "piggy"))
-        if not any(s["id"] == cur_skin for s in self.skins_info):
+        available = {s["id"] for s in self.skins_info}
+        if PERSONAL_SKIN in available and not self.settings.get("blossom_applied"):
+            # Commit only once all clips decode. A broken bundle must not
+            # replace a working skin preference or mark migration complete.
+            cur_skin = PERSONAL_SKIN
+        elif cur_skin not in available:
             cur_skin = self.skins_info[0]["id"]
             self.settings["skin"] = cur_skin
 
@@ -438,24 +513,22 @@ class VideoPetWidget(QWidget):
         self.slam_impact_frame = 29.0
         self.slam_end_pose = "in"
 
-        self.idle_frames: list[QPixmap] = []
+        self.idle_frames: _Frames = []
         self.idle_arrs: list[np.ndarray] = []
-        self.typing_frames: list[QPixmap] = []
+        self.typing_frames: _Frames = []
         self.typing_arrs: list[np.ndarray] = []
-        self.slam_frames: list[QPixmap] = []
+        self.slam_frames: _Frames = []
         self.slam_arrs: list[np.ndarray] = []
-        self.mouse_frames: list[QPixmap] = []
+        self.mouse_frames: _Frames = []
         self.mouse_arrs: list[np.ndarray] = []
-        self.offwork_frames: list[QPixmap] = []
+        self.offwork_frames: _Frames = []
         self.offwork_arrs: list[np.ndarray] = []
-        self.offwork_sleep_frames: list[QPixmap] = []
+        self.offwork_sleep_frames: _Frames = []
         self.offwork_sleep_arrs: list[np.ndarray] = []
-        if os.path.isfile(OFFWORK_SLEEP_PATH):
-            self.offwork_sleep_frames, self.offwork_sleep_arrs = load_single_poster(OFFWORK_SLEEP_PATH)
         self.offwork_fps = 30.0
         self._offwork_idx = 0.0
+        self._sleep_idx = 0.0
         self._offwork_mode = False
-        self._offwork_video_done = False
 
         self.input_detector = GlobalInputDetector()
 
@@ -468,6 +541,7 @@ class VideoPetWidget(QWidget):
         self._mouse_idx = 0.0
         self._mouse_dir = 1.0
         self._slam_idx = 0.0
+        self._slam_pending = False
 
         self._last_key_time = -10.0
         self._last_mouse_time = -10.0
@@ -509,7 +583,7 @@ class VideoPetWidget(QWidget):
         self._apply_window_flags(initial=True)
         size = int(self.settings.get("size", 300))
         self.setFixedSize(size, size)
-        self.setWindowTitle("咕咕嘎嘎视频桌宠")
+        self.setWindowTitle(APP_NAME)
         if os.path.exists(ICON_PATH):
             self.setWindowIcon(QIcon(ICON_PATH))
 
@@ -517,6 +591,7 @@ class VideoPetWidget(QWidget):
         self._setup_tray()
 
         self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
@@ -544,34 +619,70 @@ class VideoPetWidget(QWidget):
         if self.settings.get("always_on_top", True):
             _enforce_win32_topmost(self)
 
+    def _configure_clips(self, meta: dict[str, Any]) -> None:
+        def number(key: str, default: float) -> float:
+            value = float(meta.get(key, default))
+            if not math.isfinite(value) or value < 0 or (key.endswith("fps") and not value):
+                raise ValueError(f"Invalid skin setting: {key}")
+            return value
+
+        self.fps = number("fps", 22.38)
+        self.idle_fps = number("idle_fps", self.fps)
+        self.typing_loop_start = number("typing_loop_start", 16.0)
+        self.typing_cyclic = meta.get("typing_cyclic") is True
+        self.classic_keys = meta.get("classic_keys") is True and not self.typing_cyclic
+        self.mouse_fps = number("mouse_fps", 22.38)
+        self.mouse_loop_start = number("mouse_loop_start", 12.0)
+        self.mouse_tracking = meta.get("mouse_tracking") is True and self._surface is not None
+        # A brief flick still needs enough time for the hand to reach the mouse.
+        self._mouse_debounce_sec = .95 if self.mouse_tracking else .52
+        self._grip = 0.0
+        self.slam_fps = number("slam_fps", 30.0)
+        self.slam_start_idle = number("slam_start_idle", 2.0)
+        self.slam_start_retract = number("slam_start_retract", 14.0)
+        self.slam_impact_frame = number("slam_impact_frame", 29.0)
+        self.slam_end_pose = str(meta.get("slam_end_pose", "in"))
+        self.offwork_fps = number("offwork_fps", 30.0)
+        if self._surface is not None:
+            self._surface.offwork_fps = self.offwork_fps
+        self.wake_start = number("wake_start", 0.0) if "wake_start" in meta else None
+        self.forward_wake = meta.get("forward_wake") is True
+        self.shake_on_slam = meta.get("shake_on_slam") is not False
+        self.wake_fps = number("wake_fps", min(60., 2 * self.offwork_fps))
+        self.sleep_fps = number("sleep_fps", self.idle_fps)
+
     def set_skin(self, skin_id: str, save: bool = True) -> None:
         info = next((s for s in self.skins_info if s["id"] == skin_id), self.skins_info[0])
-        self._skin_id = info["id"]
-        meta = info["meta"]
-        self.fps = float(meta.get("fps", 22.38))
-        self.idle_fps = float(meta.get("idle_fps", self.fps))
-        self.mouse_fps = float(meta.get("mouse_fps", 22.38))
-        self.mouse_loop_start = float(meta.get("mouse_loop_start", 12.0))
-        self.slam_fps = float(meta.get("slam_fps", 30.0))
-        self.slam_start_idle = float(meta.get("slam_start_idle", 2.0))
-        self.slam_start_retract = float(meta.get("slam_start_retract", 14.0))
-        self.slam_impact_frame = float(meta.get("slam_impact_frame", 29.0))
-        self.slam_end_pose = str(meta.get("slam_end_pose", "in"))
-
-        # Stop previous loader cleanly if still running
-        if self._loader is not None and self._loader.isRunning():
-            self._loader.requestInterruption()
-            self._loader.wait(300)
-
+        if self._loader is not None:
+            self._stop_loader()
+            self._loader.deleteLater()
+            self._loader = None
         self._skin_token += 1
         token = self._skin_token
+        self._skin_id = info["id"]
+        self._portrait = info["portrait"]
+        self._save_skin = save or (self._skin_id == PERSONAL_SKIN and not self.settings.get("blossom_applied"))
+        self._surface = (PortraitSurface.load(info["dir"], DAY_CLIPS + NIGHT_CLIPS,
+                                              info["meta"].get("blink_start"))
+                         if self._portrait else None)
+        self._sequences = info["meta"].get("sequences", {}) if self._portrait else {}
 
-        # Show new skin poster frame instantaneously (~3ms)
-        poster_path = os.path.join(info["dir"], "poster.webp")
-        self.idle_frames, self.idle_arrs = load_single_poster(poster_path)
+        try:
+            self._configure_clips(info["meta"])
+            self.idle_frames, self.idle_arrs = load_single_poster(os.path.join(info["dir"], "poster.webp"))
+        except (OSError, ValueError, TypeError, OverflowError, Image.DecompressionBombError):
+            logging.exception("Cannot load skin %s", self._skin_id)
+            self._on_skin_failed(token)
+            return
         self.typing_frames, self.typing_arrs = [], []
         self.mouse_frames, self.mouse_arrs = [], []
         self.slam_frames, self.slam_arrs = [], []
+        self.offwork_frames, self.offwork_arrs = [], []
+        self.offwork_sleep_frames, self.offwork_sleep_arrs = [], []
+        self._offwork_idx = self._sleep_idx = 0.0
+        self._shake_timer = 0.0
+        self._slam_pending = False
+        self._bubbles.clear()
         self._state = "idle"
         self._idle_idx = 0.0
         self._idle_dir = 1.0
@@ -581,63 +692,151 @@ class VideoPetWidget(QWidget):
         self._prev_arr = None
         self._seam_t = 1.0
 
-        self._loader = ClipLoaderThread(info["dir"], token, load_offwork=not bool(self.offwork_frames), parent=self)
+        self._loader = ClipLoaderThread(info, token, self.idle_arrs[0].shape, self)
         self._loader.clip_ready.connect(self._on_clip_ready)
+        self._loader.load_failed.connect(self._on_skin_failed)
+        self._loader.loaded.connect(self._on_skin_loaded)
         self._loader.start()
 
-        if save:
+        if save and not self._portrait:
+            # Explicit selection wins even if the initial import is still loading.
+            if any(s["id"] == PERSONAL_SKIN for s in self.skins_info):
+                self.settings["blossom_applied"] = True
             self.settings["skin"] = self._skin_id
             save_settings(self.settings)
         if hasattr(self, "tray"):
             self.tray.setContextMenu(self._build_menu())
         self.update()
 
+    def _on_skin_loaded(self, token: int) -> None:
+        if token != self._skin_token or not self._portrait:
+            return
+        # Count held poses after sequence expansion, not the compressed WebP frames.
+        if self._surface is not None:
+            for tag in DAY_CLIPS + NIGHT_CLIPS:
+                if len(self._surface.depths[tag]) != len(getattr(self, f"{tag}_frames")):
+                    logging.error("Depth count mismatch for %s/%s", self._skin_id, tag)
+                    self._on_skin_failed(token)
+                    return
+        if self._save_skin:
+            self.settings.update(skin=self._skin_id, blossom_applied=True)
+            save_settings(self.settings)
+
+    def _on_skin_failed(self, token: int) -> None:
+        if token != self._skin_token:
+            return
+        self.skins_info = [s for s in self.skins_info if s["id"] != self._skin_id]
+        if not self.skins_info:
+            raise RuntimeError("No usable skin available")
+        fallback = self.settings.get("skin")
+        if not any(s["id"] == fallback for s in self.skins_info):
+            fallback = self.skins_info[0]["id"]
+            self.settings["skin"] = fallback
+        self.set_skin(fallback, save=False)
+
     def _on_clip_ready(self, token: int, tag: str, arrays: list[np.ndarray]) -> None:
         if token != self._skin_token:
             return
-        pms = _arrays_to_pixmaps(arrays)
+        # A held pose reuses the decoded frame, so a long pause before a blink
+        # costs only a list of references. WebP encoders coalesce identical frames.
+        sequence = self._sequences.get(tag) if isinstance(self._sequences, dict) else None
+        if sequence is not None:
+            if (not isinstance(sequence, list) or not 1 <= len(sequence) <= 1024
+                    or not all(type(i) is int and 0 <= i < len(arrays) for i in sequence)):
+                self._on_skin_failed(token)
+                return
+            arrays = [arrays[i] for i in sequence]
+        if tag == "idle" and self._surface is not None:
+            # Precompose before capturing any seams. The entire head and the
+            # eyebrows must stay registered even when a blink is interrupted.
+            self._surface.prepare_blinks(arrays)
+        pms = _SurfacePixmaps(arrays) if self._surface is not None else [_as_pixmap(a) for a in arrays]
         if tag == "idle":
             self.idle_frames, self.idle_arrs = pms, arrays
         elif tag == "typing":
             self.typing_frames, self.typing_arrs = pms, arrays
+            self.typing_loop_start = min(self.typing_loop_start, float(max(0, len(pms) - 2)))
         elif tag == "mouse":
             self.mouse_frames, self.mouse_arrs = pms, arrays
+            self.mouse_loop_start = min(self.mouse_loop_start, float(max(0, len(pms) - 2)))
         elif tag == "slam":
             self.slam_frames, self.slam_arrs = pms, arrays
+            self.slam_impact_frame = min(self.slam_impact_frame, float(len(pms) - 1))
+            self.slam_start_idle = min(self.slam_start_idle, self.slam_impact_frame)
+            self.slam_start_retract = min(self.slam_start_retract, self.slam_impact_frame)
         elif tag == "offwork":
             self.offwork_frames, self.offwork_arrs = pms, arrays
-            if self._offwork_mode and not self._offwork_video_done and self._state != "offwork":
+            if self.forward_wake:
+                if not self.wake_start or not self.wake_start.is_integer() or self.wake_start >= len(arrays) - 1:
+                    self._on_skin_failed(token)
+                    return
+            elif self.wake_start is not None and self.wake_start >= len(arrays):
+                self.wake_start = None
+            if self._offwork_mode and self._state == "idle":
                 self._enter_offwork_state()
+        elif tag == "offwork_sleep":
+            self.offwork_sleep_frames, self.offwork_sleep_arrs = pms, arrays
 
     def _enter_offwork_state(self) -> None:
-        if not self.offwork_frames:
-            return
-        self._snapshot_seam(0.12)
-        self._state = "offwork"
-        self._offwork_idx = 0.0
+        if self.offwork_frames or self.offwork_sleep_frames:
+            self._snapshot_seam(0.08)
+            self._state = "offwork" if self.offwork_frames else "offwork_sleep"
+            self._offwork_idx = self._sleep_idx = 0.0
 
     def _on_off_work_state_changed(self, active: bool) -> None:
         self._offwork_mode = active
-        if active:
-            self._offwork_video_done = False
-            if self.offwork_frames:
-                self._enter_offwork_state()
-            elif self.offwork_sleep_frames:
-                self._snapshot_seam(0.14)
-                self._state = "offwork_sleep"
-        else:
-            self._offwork_video_done = False
-            if self._state in ("offwork", "offwork_sleep"):
-                self._snapshot_seam(0.12)
-                self._state = "idle"
-                self._idle_idx = 0.0
-                self._idle_dir = 1.0
+        self._last_key_time = self._last_mouse_time = -10.0
+        self._slam_pending = False
+        self._shake_timer = 0.0
+        self._bubbles.clear()
+        if active and self._state == "idle":
+            self._enter_offwork_state()
+        elif not active and self._state in NIGHT_CLIPS:
+            if self.wake_start is None or not self.offwork_frames:
+                self._start_action("idle")
+            elif self._state == "offwork_sleep":
+                start = int(self.wake_start) if self.forward_wake else len(self.offwork_frames) - 1
+                if not np.array_equal(self.offwork_sleep_arrs[int(self._sleep_idx)], self.offwork_arrs[start]):
+                    self._snapshot_seam(0.08)
+                self._offwork_idx = float(start)
+                self._state = "offwork"
         if hasattr(self, "tray"):
             self.tray.setContextMenu(self._build_menu())
 
-    def _current_clip_and_index(self) -> tuple[list[QPixmap], list[np.ndarray], int]:
+    def _advance_offwork(self, dt: float) -> None:
+        if not self._offwork_mode:
+            # New clips include a separate take of waking up. Their first and
+            # last frames are seated, with sleep in the middle. Older clips
+            # put sleep at the end and reverse to an earlier seated frame.
+            split = self.wake_start or 0.0
+            if self.forward_wake:
+                target = 0.0 if self._offwork_idx < split / 2 else len(self.offwork_frames) - 1
+            else:
+                target = 0.0 if self._offwork_idx < split / 2 else split
+            step = self.wake_fps * dt
+            if abs(self._offwork_idx - target) <= step:
+                self._offwork_idx = target
+                self._start_action("idle")
+            else:
+                self._offwork_idx += math.copysign(step, target - self._offwork_idx)
+        elif self._state == "offwork_sleep":
+            self._sleep_idx = (self._sleep_idx + self.sleep_fps * dt) % len(self.offwork_sleep_frames)
+        else:
+            last = int(self.wake_start) if self.forward_wake else len(self.offwork_frames) - 1
+            step = self.offwork_fps * dt
+            if self._offwork_idx > last:  # Reactivated while waking up.
+                self._offwork_idx = max(last, self._offwork_idx - step)
+            else:
+                self._offwork_idx = min(last, self._offwork_idx + step)
+            if self._offwork_idx == last and self.offwork_sleep_frames:
+                if not np.array_equal(self.offwork_arrs[last], self.offwork_sleep_arrs[0]):
+                    self._snapshot_seam(0.12)
+                self._sleep_idx = 0.0
+                self._state = "offwork_sleep"
+
+    def _current_clip_and_index(self) -> tuple[_Frames, list[np.ndarray], int]:
         if self._state == "offwork_sleep" and self.offwork_sleep_frames:
-            return self.offwork_sleep_frames, self.offwork_sleep_arrs, 0
+            return self.offwork_sleep_frames, self.offwork_sleep_arrs, int(self._sleep_idx)
         if self._state == "offwork" and self.offwork_frames:
             idx = max(0, min(len(self.offwork_frames) - 1, int(round(self._offwork_idx))))
             return self.offwork_frames, self.offwork_arrs, idx
@@ -650,7 +849,10 @@ class VideoPetWidget(QWidget):
         if self._state == "slam" and self.slam_frames:
             idx = max(0, min(len(self.slam_frames) - 1, int(round(self._slam_idx))))
             return self.slam_frames, self.slam_arrs, idx
-        idx = max(0, min(len(self.typing_frames) - 1, int(round(self._typing_idx))))
+        idx = round(self._typing_idx)
+        if self.typing_cyclic and idx == len(self.typing_frames):
+            idx = int(self.typing_loop_start)
+        idx = max(0, min(len(self.typing_frames) - 1, idx))
         return self.typing_frames, self.typing_arrs, idx
 
     def _snapshot_seam(self, duration: float = 0.08) -> None:
@@ -691,7 +893,7 @@ class VideoPetWidget(QWidget):
         self.tray = QSystemTrayIcon(self)
         if os.path.exists(ICON_PATH):
             self.tray.setIcon(QIcon(ICON_PATH))
-        self.tray.setToolTip("咕咕嘎嘎视频桌宠 · 右键调节大小或退出")
+        self.tray.setToolTip(f"{APP_NAME} · 右键调节大小或退出")
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.setContextMenu(self._build_menu())
         self.tray.show()
@@ -897,18 +1099,19 @@ class VideoPetWidget(QWidget):
         save_settings(self.settings)
 
     def _spawn_key_bubble(self, label: str, norm_x: float) -> None:
+        portrait = self._surface is not None
         x = max(0.14, min(0.84, norm_x + random.uniform(-0.025, 0.025)))
-        y = random.uniform(0.77, 0.82)
+        y = .71 if portrait else random.uniform(0.77, 0.82)
         self._bubbles.append(
             KeyBubble(
                 label=label,
                 x=x,
                 y=y,
-                vx=random.uniform(-0.06, 0.06),
-                vy=random.uniform(-0.48, -0.36),
-                rot=random.uniform(-7.0, 7.0),
+                vx=0.0 if portrait else random.uniform(-0.06, 0.06),
+                vy=-.17 if portrait else random.uniform(-0.48, -0.36),
+                rot=0.0 if portrait else random.uniform(-7.0, 7.0),
                 life=0.0,
-                max_life=0.82,
+                max_life=.58 if portrait else .82,
                 theme_idx=self._theme_cycle % len(KEYCAP_THEMES),
             )
         )
@@ -942,217 +1145,198 @@ class VideoPetWidget(QWidget):
         self.tray.hide()
         QApplication.quit()
 
+    def _start_action(self, action: str, seam: float = .06) -> None:
+        """Start a new clip at the shared rest pose, after the previous motion finishes."""
+        if action == "offwork":
+            self._enter_offwork_state()
+            return
+        self._snapshot_seam(seam)
+        if action == "slam":
+            from_keys = self._state in ("typing", "enter_typing", "retract_to_slam")
+            self._slam_idx = self.slam_start_retract if from_keys else self.slam_start_idle
+            self._slam_pending = self._slam_impact_fired = False
+        elif action == "typing":
+            self._typing_idx, self._typing_dir = 0.0, 1.0
+            action = "enter_typing"
+        elif action == "mouse":
+            self._mouse_idx, self._mouse_dir = 0.0, 1.0
+            self._grip = 0.0
+        elif self._state != "mouse" or self._surface is None:
+            self._idle_idx, self._idle_dir = 0.0, 1.0
+        self._state = action
+
+    def _advance_classic_keys(self, dt: float, wanted: str) -> None:
+        """The short 1.3 take has a five-frame reach and a reversible hand loop."""
+        start = self.typing_loop_start
+        step = self.fps * dt
+        if wanted == "slam" and self._state != "retract_to_slam":
+            if self._state == "typing":
+                self._snapshot_seam(.05)
+                self._typing_idx = start
+            self._state = "retract_to_slam"
+
+        if self._state == "enter_typing":
+            self._typing_idx = min(start, self._typing_idx + 2.4 * step)
+            if self._typing_idx >= start:
+                self._state = "typing"
+                self._typing_dir = 1.
+        elif self._state == "typing":
+            if wanted == "typing":
+                self._typing_idx, self._typing_dir = _pingpong(
+                    self._typing_idx, self._typing_dir, step, start, len(self.typing_frames) - 1)
+            else:
+                self._snapshot_seam(.06)
+                self._typing_idx = start
+                self._state = "retract_to_out"
+        elif wanted == "typing":
+            self._state = "enter_typing"
+        else:
+            speed = 3.8 if wanted == "slam" else 1.8
+            self._typing_idx = max(0., self._typing_idx - speed * step)
+            if self._typing_idx == 0.:
+                self._start_action(wanted, .06 if wanted == "slam" else .09)
+
+    def _advance_work(self, dt: float, wanted: str) -> None:
+        # The mouse pose shares the forward-facing head and blink cycle with idle.
+        if self._state == "idle" or (self._state == "mouse" and self._surface is not None):
+            self._idle_idx, self._idle_dir = _pingpong(
+                self._idle_idx, self._idle_dir, self.idle_fps * dt, 0.0, len(self.idle_frames) - 1)
+        if self.classic_keys:
+            if self._state in ("idle", "mouse") and wanted in ("typing", "slam"):
+                # A key used to wait for the entire mouse reach to play backwards.
+                self._grip = 0.
+                self._start_action(wanted, .07 if wanted == "typing" else .09)
+                if wanted == "typing":
+                    return
+            elif self._state in ("enter_typing", "typing", "retract_to_out", "retract_to_slam"):
+                self._advance_classic_keys(dt, wanted)
+                return
+        if self._state == "idle":
+            if wanted != "idle":
+                self._start_action(wanted)
+            return
+
+        if self._state == "slam":
+            last = len(self.slam_frames) - 1
+            speed = 1.
+            if self.classic_keys:
+                speed = 1.85 if self._slam_idx < self.slam_impact_frame - 9 else 1.05
+            self._slam_idx = min(last, self._slam_idx + speed * self.slam_fps * dt)
+            if not self._slam_impact_fired and self._slam_idx >= self.slam_impact_frame:
+                self._slam_impact_fired = True
+                if not self._offwork_mode and self.shake_on_slam:
+                    self._shake_timer = 0.13
+            if self._slam_idx >= last:
+                if self.slam_end_pose == "in" and self.typing_frames:
+                    # Some older skins finish with both hands still on the keys.
+                    self._snapshot_seam(0.08)
+                    self._typing_idx, self._typing_dir = self.typing_loop_start, 1.0
+                    self._state = "typing"
+                else:
+                    self._start_action(wanted, .11 if self.classic_keys else .06)
+            return
+
+        mouse = self._state == "mouse"
+        if mouse:
+            index, direction = self._mouse_idx, self._mouse_dir
+            start, last = self.mouse_loop_start, len(self.mouse_frames) - 1
+            fps, active = self.mouse_fps, wanted == "mouse"
+        else:
+            index, direction = self._typing_idx, self._typing_dir
+            start, last = self.typing_loop_start, len(self.typing_frames) - 1
+            fps, active = self.fps, wanted == "typing"
+
+        if mouse and self.mouse_tracking:
+            # Only the reach is prerecorded. Move the hand and the physical
+            # mouse together once the fingers have cleared the keyboard.
+            if active:
+                index = min(last, index + fps * dt)
+                if index >= last - 2:
+                    self._grip = min(1.0, self._grip + dt / .09)
+            elif self._grip > 0:
+                self._grip = max(0.0, self._grip - dt / .09)
+            else:
+                index = max(0.0, index - fps * dt)
+        elif not mouse and self.typing_cyclic:
+            # The last sample leads straight back to the first keystroke.
+            # Keep fractional time across this seam. On release take the
+            # shorter path back to the neutral hands, then lift the head.
+            period = last + 1 - start
+            step = fps * dt
+            if active:
+                index += step
+                if index >= start:
+                    index = start + (index - start) % period
+            elif index > start + period / 2:
+                index += step
+                if index >= last + 1:
+                    index = max(0.0, start - (index - last - 1))
+            else:
+                index = max(0.0, index - step)
+        elif not active:
+            # Always retract from the actual position, including the far end of
+            # the hand loop. Bound latency for legacy clips with very long tails.
+            index = max(0.0, index - max(60.0, last / 0.55) * dt)
+            direction = 1.0
+        elif index < start:
+            index = min(start, index + max(36.0, fps) * dt)
+            direction = 1.0
+        else:
+            index, direction = _pingpong(index, direction, fps * dt, start, last)
+
+        if mouse:
+            self._mouse_idx, self._mouse_dir = index, direction
+        else:
+            self._typing_idx, self._typing_dir = index, direction
+            self._state = "typing" if index >= start else "enter_typing"
+        if not active and index <= 0.0:
+            self._start_action(wanted)
+
     def _tick(self) -> None:
         now = time.perf_counter()
         dt = min(0.05, max(0.001, now - self._last_tick))
         self._last_tick = now
 
-        pressed_events, any_non_enter_typing, enter_pressed, mouse_active, _ = self.input_detector.poll()
+        # Poll through sleep to drain the OS key latches, but never enqueue
+        # sleeping input or replay keycaps and impact effects on wake-up.
+        pressed_events, typing, enter, mouse, _ = self.input_detector.poll()
+        if self._state in NIGHT_CLIPS:
+            self._advance_offwork(dt)
+        elif self._offwork_mode:
+            self._advance_work(dt, "offwork")
+        else:
+            if typing:
+                self._last_key_time = now
+                self._last_mouse_time = -10.0
+            elif mouse and (not self.classic_keys or now - self._last_key_time > .25):
+                self._last_mouse_time = now
+                self._last_key_time = -10.0
+            if pressed_events and self.settings.get("show_key_popups", True):
+                for label, norm_x in pressed_events[:3]:
+                    self._spawn_key_bubble(label, norm_x)
 
-        if any_non_enter_typing:
-            self._last_key_time = now
-        if mouse_active:
-            self._last_mouse_time = now
-
-        if pressed_events and self.settings.get("show_key_popups", True):
-            for label, norm_x in pressed_events[:3]:
-                self._spawn_key_bubble(label, norm_x)
-
-        # Off-work mode: play celebration video ONCE, then hold sleeping image for the rest of off-work time
-        if self._offwork_mode and (self.offwork_frames or self.offwork_sleep_frames):
-            if not self._offwork_video_done and self.offwork_frames:
-                if self._state != "offwork":
-                    self._enter_offwork_state()
-                n_off = len(self.offwork_frames)
-                self._offwork_idx += self.offwork_fps * dt
-                if self._offwork_idx >= n_off - 1:
-                    self._offwork_idx = float(n_off - 1)
-                    self._offwork_video_done = True
-                    if self.offwork_sleep_frames:
-                        self._snapshot_seam(0.22)
-                        self._state = "offwork_sleep"
-            elif self.offwork_sleep_frames and self._state != "offwork_sleep":
-                self._snapshot_seam(0.20)
-                self._state = "offwork_sleep"
-
-            if self._seam_t < 1.0:
-                self._seam_t = min(1.0, self._seam_t + dt / self._seam_dur)
-                if self._seam_t >= 1.0:
-                    self._prev_arr = None
-            self.update()
-            return
-
-        # Priority: Enter > active typing > mouse movement > idle.
-        # If the user just moved the mouse and hasn't pressed a key for >= 0.25s,
-        # let mouse take over smoothly instead of waiting for the full typing tail!
-        key_age = now - self._last_key_time
-        mouse_age = now - self._last_mouse_time
-        mouse_fresh = bool(self.mouse_frames) and (mouse_age <= self._mouse_debounce_sec)
-        typing_wanted = bool(self.typing_frames) and (key_age <= self._typing_debounce_sec)
-        if typing_wanted and mouse_fresh and (key_age > 0.25) and (mouse_age <= 0.12):
-            typing_wanted = False
-        mouse_wanted = mouse_fresh and (not typing_wanted)
-
-        # Priority 1: Enter desk-slam
-        if enter_pressed and self.slam_frames:
-            if self._state in ("idle", "mouse"):
-                self._snapshot_seam(0.09)
-                self._state = "slam"
-                self._slam_idx = self.slam_start_idle
-                self._slam_impact_fired = False
-            elif self._state in ("typing", "enter_typing", "retract_to_out"):
-                if self._state == "typing":
-                    self._snapshot_seam(0.05)
-                    self._typing_idx = 14.0
-                self._state = "retract_to_slam"
-            elif self._state == "slam" and self._slam_idx >= self.slam_impact_frame + 2.0:
-                self._snapshot_seam(0.06)
-                if self.slam_end_pose == "out":
-                    self._slam_idx = self.slam_start_retract
-                    self._slam_impact_fired = False
-                else:
-                    self._typing_idx = 14.0
-                    self._state = "retract_to_slam"
-
-        # Advance active FSM state
-        n_idle = len(self.idle_frames)
-        n_typ = len(self.typing_frames)
-        n_mouse = len(self.mouse_frames)
-        n_slam = len(self.slam_frames)
-        bridge_end = 16.0
-
-        if self._state == "idle":
-            if typing_wanted:
-                self._snapshot_seam(0.07)
-                self._state = "enter_typing"
-                self._typing_idx = 0.0
-                self._typing_dir = 1.0
-            elif mouse_wanted:
-                self._snapshot_seam(0.09)
-                self._state = "mouse"
-                self._mouse_idx = 0.0
-                self._mouse_dir = 1.0
+            # The original short take can restart once the impact has landed.
+            # Longer takes buffer one press until their recovery is complete.
+            if enter and self.classic_keys and self._state == "slam":
+                if self._slam_idx >= self.slam_impact_frame + 2:
+                    self._start_action("slam")
+            elif enter and self.slam_frames:
+                self._slam_pending = True
+                self._last_key_time = self._last_mouse_time = -10.0
+            if self._slam_pending:
+                wanted = "slam"
+            elif self.typing_frames and now - self._last_key_time <= self._typing_debounce_sec:
+                wanted = "typing"
+                # A single tap must survive the previous action's retraction.
+                if self._state not in ("enter_typing", "typing"):
+                    self._last_key_time = now
+            elif self.mouse_frames and now - self._last_mouse_time <= self._mouse_debounce_sec:
+                wanted = "mouse"
+                if self._state != "mouse":
+                    self._last_mouse_time = now
             else:
-                if n_idle > 1:
-                    self._idle_idx += self._idle_dir * self.idle_fps * dt
-                    if self._idle_idx >= n_idle - 1:
-                        self._idle_idx = float(n_idle - 1)
-                        self._idle_dir = -1.0
-                    elif self._idle_idx <= 0.0:
-                        self._idle_idx = 0.0
-                        self._idle_dir = 1.0
-
-        elif self._state == "mouse":
-            # Keyboard strictly preempts mouse immediately!
-            if typing_wanted:
-                self._snapshot_seam(0.07)
-                self._state = "enter_typing"
-                self._typing_idx = 0.0
-                self._typing_dir = 1.0
-            elif not mouse_wanted:
-                # Smoothly retract hand back to idle pose instead of snapping abruptly
-                if self._mouse_idx > 1.0 and self._mouse_idx <= min(float(n_mouse - 1), self.mouse_loop_start + 6.0):
-                    self._mouse_idx = max(0.0, self._mouse_idx - self.mouse_fps * 2.2 * dt)
-                else:
-                    self._snapshot_seam(0.10)
-                    self._idle_idx = 0.0
-                    self._idle_dir = 1.0
-                    self._state = "idle"
-                if self._mouse_idx <= 0.5:
-                    self._snapshot_seam(0.08)
-                    self._idle_idx = 0.0
-                    self._idle_dir = 1.0
-                    self._state = "idle"
-            else:
-                loop_lo = min(float(max(0, n_mouse - 8)), self.mouse_loop_start)
-                # Fast-forward initial reach to mouse (2.4x) so hand snaps onto mouse immediately!
-                speed_mul = 2.40 if (self._mouse_dir > 0 and self._mouse_idx < loop_lo) else 1.0
-                self._mouse_idx += self._mouse_dir * self.mouse_fps * speed_mul * dt
-                if self._mouse_idx >= n_mouse - 1:
-                    self._mouse_idx = float(n_mouse - 1)
-                    self._mouse_dir = -1.0
-                elif self._mouse_dir < 0 and self._mouse_idx <= loop_lo:
-                    self._mouse_idx = loop_lo
-                    self._mouse_dir = 1.0
-
-        elif self._state == "enter_typing":
-            self._typing_idx += self.fps * 2.40 * dt
-            if self._typing_idx >= bridge_end:
-                self._typing_idx = bridge_end
-                self._typing_dir = 1.0
-                self._state = "typing"
-
-        elif self._state == "typing":
-            # Even if mouse moves while typing, typing_wanted keeps us strictly in typing!
-            if not typing_wanted:
-                self._snapshot_seam(0.06)
-                self._typing_idx = bridge_end
-                self._state = "retract_to_out"
-            else:
-                self._typing_idx += self._typing_dir * self.fps * dt
-                if self._typing_idx >= n_typ - 1:
-                    self._typing_idx = float(n_typ - 1)
-                    self._typing_dir = -1.0
-                elif self._typing_dir < 0 and self._typing_idx <= bridge_end:
-                    self._typing_idx = bridge_end
-                    self._typing_dir = 1.0
-
-        elif self._state == "retract_to_out":
-            if typing_wanted:
-                self._state = "enter_typing"
-            else:
-                self._typing_idx -= self.fps * 1.80 * dt
-                if self._typing_idx <= 0.0:
-                    self._typing_idx = 0.0
-                    self._snapshot_seam(0.09)
-                    if mouse_wanted:
-                        self._mouse_idx = 0.0
-                        self._mouse_dir = 1.0
-                        self._state = "mouse"
-                    else:
-                        self._idle_idx = 0.0
-                        self._idle_dir = 1.0
-                        self._state = "idle"
-
-        elif self._state == "retract_to_slam":
-            self._typing_idx -= self.fps * 3.8 * dt
-            if self._typing_idx <= 0.0:
-                self._typing_idx = 0.0
-                self._snapshot_seam(0.06)
-                self._slam_idx = self.slam_start_retract
-                self._slam_impact_fired = False
-                self._state = "slam"
-
-        elif self._state == "slam":
-            speed_mul = 1.85 if self._slam_idx < (self.slam_impact_frame - 9.0) else 1.05
-            self._slam_idx += self.slam_fps * speed_mul * dt
-            if not self._slam_impact_fired and self._slam_idx >= self.slam_impact_frame:
-                self._slam_impact_fired = True
-                self._shake_timer = 0.13
-            if self._slam_idx >= n_slam - 1:
-                self._slam_idx = float(n_slam - 1)
-                self._snapshot_seam(0.11)
-                if self.slam_end_pose == "out":
-                    if typing_wanted:
-                        self._typing_idx = 0.0
-                        self._typing_dir = 1.0
-                        self._state = "enter_typing"
-                    elif mouse_wanted:
-                        self._mouse_idx = 0.0
-                        self._mouse_dir = 1.0
-                        self._state = "mouse"
-                    else:
-                        self._idle_idx = 0.0
-                        self._idle_dir = 1.0
-                        self._state = "idle"
-                else:
-                    if typing_wanted:
-                        self._typing_idx = 36.0
-                        self._typing_dir = 1.0
-                        self._state = "typing"
-                    else:
-                        self._typing_idx = bridge_end
-                        self._state = "retract_to_out"
+                wanted = "idle"
+            self._advance_work(dt, wanted)
 
         if self._seam_t < 1.0:
             self._seam_t = min(1.0, self._seam_t + dt / self._seam_dur)
@@ -1188,22 +1372,26 @@ class VideoPetWidget(QWidget):
 
         for b in self._bubbles:
             t = b.life / b.max_life
-
-            if t < 0.14:
-                u = t / 0.14
-                pop_scale = 0.45 + 0.73 * math.sin(u * math.pi * 0.5)
-            elif t < 0.28:
-                u = (t - 0.14) / 0.14
-                pop_scale = 1.18 - 0.18 * u
+            if self._surface is not None:
+                # No scale or rotation jumps over the fingers while typing.
+                pop_scale = .90
+                alpha = .78 * math.sin(math.pi * t) ** 2
             else:
-                pop_scale = 1.0 - 0.12 * ((t - 0.28) / 0.72)
+                if t < 0.14:
+                    u = t / 0.14
+                    pop_scale = 0.45 + 0.73 * math.sin(u * math.pi * 0.5)
+                elif t < 0.28:
+                    u = (t - 0.14) / 0.14
+                    pop_scale = 1.18 - 0.18 * u
+                else:
+                    pop_scale = 1.0 - 0.12 * ((t - 0.28) / 0.72)
 
-            if t < 0.08:
-                alpha = t / 0.08
-            elif t > 0.58:
-                alpha = max(0.0, 1.0 - ((t - 0.58) / 0.42) ** 1.35)
-            else:
-                alpha = 1.0
+                if t < 0.08:
+                    alpha = t / 0.08
+                elif t > 0.58:
+                    alpha = max(0.0, 1.0 - ((t - 0.58) / 0.42) ** 1.35)
+                else:
+                    alpha = 1.0
 
             top_rgb, lip_rgb, border_rgb, text_rgb = KEYCAP_THEMES[b.theme_idx]
             a_u8 = int(max(0, min(255, round(alpha * 255))))
@@ -1256,11 +1444,20 @@ class VideoPetWidget(QWidget):
         target = self.rect()
         pms, arrs, idx = self._current_clip_and_index()
 
-        if self._prev_arr is not None and self._seam_t < 0.995:
-            if self._prev_arr.shape == arrs[idx].shape:
-                out = blend_rgba(self._prev_arr, arrs[idx], self._seam_t)
-            else:
-                out = arrs[idx]
+        blending = self._prev_arr is not None and self._seam_t < 0.995
+        if blending or self._surface is not None:
+            out = arrs[idx]
+            if blending and self._prev_arr.shape == out.shape:
+                out = blend_rgba(self._prev_arr, out, self._seam_t)
+            if self._surface is not None:
+                tag = self._state if self._state in DAY_CLIPS + NIGHT_CLIPS else "typing"
+                # Both APIs use Qt logical screen coordinates, even on mixed-DPI desktops.
+                pos = QCursor.pos()
+                screen = QApplication.screenAt(pos) or self.screen()
+                gaze = screen_target(pos, screen.geometry()) if screen else (0.0, 0.0)
+                out = self._surface.render(out, tag, idx, time.perf_counter(), gaze, blending=blending,
+                                           blink_index=round(self._idle_idx), lids=self.idle_arrs,
+                                           grip=self._grip if tag == "mouse" else 0.0)
             h, w = out.shape[:2]
             qimg = QImage(out.data, w, h, w * 4, QImage.Format.Format_RGBA8888_Premultiplied)
             painter.drawImage(target, qimg)
@@ -1282,19 +1479,25 @@ class VideoPetWidget(QWidget):
                 continue
             a_u8 = int(round(alpha * 220))
             px = max(10, int(round(base_px * (0.72 + phase * 0.55))))
-            font = QFont("Comic Sans MS")
-            font.setPixelSize(px)
-            font.setBold(True)
-            painter.setFont(font)
             x = w * (0.68 + phase * 0.16) + math.sin(phase * math.pi * 2.0) * (w * 0.022)
             y = h * (0.28 - phase * 0.20)
             painter.save()
             painter.translate(x, y)
             painter.rotate(-10.0 + phase * 18.0)
-            painter.setPen(QColor(80, 62, 86, int(a_u8 * 0.42)))
-            painter.drawText(QPoint(1, 2), ch)
-            painter.setPen(QColor(255, 245, 250, a_u8))
-            painter.drawText(QPoint(0, 0), ch)
+            # Use a small rounded stroke so sleep marks stay legible even
+            # without a font database (including the offscreen Qt driver).
+            height = px * (0.74 if ch == "Z" else 0.56)
+            path = QPainterPath()
+            path.moveTo(0, -height)
+            path.lineTo(height * .87, -height)
+            path.lineTo(0, 0)
+            path.lineTo(height * .94, 0)
+            for color, weight in ((QColor(75, 53, 74, int(a_u8 * .62)), .41),
+                                  (QColor(255, 245, 250, a_u8), .23)):
+                pen = QPen(color, height * weight)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.strokePath(path, pen)
             painter.restore()
 
     def mousePressEvent(self, event) -> None:

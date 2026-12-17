@@ -81,12 +81,12 @@ jobs:
       - name: Report bundle size
         shell: pwsh
         run: |
-          $mb = [math]::Round(((Get-ChildItem dist\GogaPet -Recurse -File | Measure-Object Length -Sum).Sum)/1MB, 1)
+          $mb = [math]::Round(((Get-ChildItem "dist\阿缘桌宠" -Recurse -File | Measure-Object Length -Sum).Sum)/1MB, 1)
           "Portable bundle: $mb MB"
           Get-ChildItem dist | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GogaPet-Windows-Portable-ci
-          path: dist/GogaPet-Windows-Portable.zip
+          name: AyuanPet-Windows-Portable-ci
+          path: dist/AyuanPet-Windows-Portable.zip
           if-no-files-found: error

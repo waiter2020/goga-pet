@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    GogaPet 一键安装脚本：挑选 Python、创建 .venv、安装依赖、跑环境自检。
+    阿缘桌宠一键安装脚本：挑选 Python、创建 .venv、安装依赖、跑环境自检。
 
 .DESCRIPTION
     面向“下载了源码但不想折腾环境”的用户。脚本会：
@@ -68,7 +68,7 @@ if (-not (Test-Path $Requirements)) {
     Stop-WithHint "找不到 requirements.txt：$Requirements" "请在项目根目录运行本脚本。"
 }
 
-Write-Host "GogaPet 一键安装" -ForegroundColor Green
+Write-Host "阿缘桌宠一键安装" -ForegroundColor Green
 Write-Note "项目目录: $RepoRoot"
 
 # ------------------------------------------------------------ find python ---
@@ -247,6 +247,6 @@ Write-Host "  3) 再次运行自检：.venv\Scripts\python.exe main.py --check"
 Write-Host ""
 
 if ($Run) {
-    Write-Step "启动 GogaPet"
+    Write-Step "启动阿缘桌宠"
     Start-Process -FilePath (Join-Path $VenvDir "Scripts\pythonw.exe") -ArgumentList (Join-Path $RepoRoot "main.py") -WorkingDirectory $RepoRoot
 }
