@@ -35,9 +35,11 @@ class PortraitSurface:
     def __init__(self, path: Path, tags: tuple[str, ...], blink_start: int | None = None):
         # Keep native code inside the application, never in a user skin directory.
         root = Path(resource_dir())
+        macos = sys.platform == "darwin"
         if not getattr(sys, "frozen", False):
-            root /= "_build-private"
-        self._library = ctypes.CDLL(str(root / "GogaSurface.dll"))
+            root /= "_build-mac" if macos else "_build-private"
+        library = "libGogaSurface.dylib" if macos else "GogaSurface.dll"
+        self._library = ctypes.CDLL(str(root / library))
         self._draw = self._library.render_portrait_v3
         self._draw.restype = ctypes.c_int
         self._draw.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int] * 4 + [ctypes.c_float] * 7

@@ -28,7 +28,21 @@ USAGE = f"""{APP_NAME}
 
 
 def _ensure_single_instance() -> bool:
-    """Return False when another instance already owns the global mutex."""
+    """Keep one instance per Mac user and preserve the existing Windows mutex."""
+    if sys.platform == "darwin":
+        from PyQt6.QtCore import QLockFile
+
+        directory = env_check.data_dir()
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        lock = QLockFile(os.path.join(directory, "AyuanPet.lock"))
+        lock.setStaleLockTime(0)  # A live desktop pet can run for days.
+        if not lock.tryLock(0):
+            if lock.error() == QLockFile.LockError.LockFailedError:
+                return False
+            raise OSError(f"无法锁定桌宠数据目录 {directory} ({lock.error().name})")
+        _ensure_single_instance._lock = lock  # type: ignore[attr-defined]
+        return True
+
     import ctypes
 
     kernel32 = ctypes.windll.kernel32
@@ -121,6 +135,23 @@ def _create_application():
     return app
 
 
+def _mac_self_test() -> int:
+    """Test the bundled assets without writing to the desktop user's profile."""
+    from tempfile import TemporaryDirectory
+
+    os.environ["AYUAN_SELFTEST"] = "1"
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if os.environ.get("AYUAN_DATA_DIR"):
+        # Build scripts can supply a separate sandbox with imported skins.
+        return _run_self_test()
+    with TemporaryDirectory(prefix="ayuan-selftest-") as sandbox:
+        os.environ["AYUAN_DATA_DIR"] = sandbox
+        try:
+            return _run_self_test()
+        finally:
+            del os.environ["AYUAN_DATA_DIR"]
+
+
 def _run_self_test() -> int:
     """Exercise the real window and wait for its asynchronous decoder.
 
@@ -147,7 +178,7 @@ def _run_self_test() -> int:
     portrait = pet._portrait
     bundled = os.path.join(env_check.resource_dir(), "assets", "skins")
     private_expected = os.path.isdir(os.path.join(bundled, PERSONAL_SKIN))
-    wardrobe = env_check.has_wardrobe(bundled) or any(
+    wardrobe = env_check.has_wardrobe(bundled) or bool(env_check.mac_wardrobe_dir()) or any(
         info["portrait"] and info["id"] != PERSONAL_SKIN for info in pet.skins_info
     )
     probe = QTimer(app)
@@ -206,11 +237,8 @@ def main(argv: list[str] | None = None) -> int:
     if "--check" in args or "--doctor" in args:
         return env_check.main(args)
 
-    if sys.platform != "win32":
-        env_check.emit(
-            f"{APP_NAME} 只支持 Windows 10 / 11（当前系统：{sys.platform}）。\n"
-            "它依赖 Win32 全局键鼠轮询与置顶窗口，无法在其它平台运行。\n"
-        )
+    if sys.platform not in ("win32", "darwin"):
+        env_check.emit(f"{APP_NAME} 支持 Windows 10 / 11 和 macOS（当前系统：{sys.platform}）。\n")
         return 3
 
     missing = env_check.missing_packages()
@@ -218,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
         return _report_missing_dependencies(missing)
 
     if "--selftest" in args:
-        return _run_self_test()
+        return _mac_self_test() if sys.platform == "darwin" else _run_self_test()
 
     from src.video_pet import VideoPetWidget
 

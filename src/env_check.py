@@ -16,6 +16,7 @@ import importlib.metadata as importlib_metadata
 import os
 import platform
 import sys
+import tempfile
 from dataclasses import dataclass
 
 from . import APP_NAME
@@ -43,11 +44,11 @@ REQUIRED_ASSETS: tuple[str, ...] = (
     "offwork_sleep.webp",
     *(os.path.join("skins", skin, name) for skin in SKIN_IDS for name in ("idle.webp", "meta.json")),
 )
-WARDROBE_ASSETS = (
-    "app_icon.ico",
-    *(os.path.join("skins", skin, name) for skin in (PERSONAL_SKIN, *SKIN_IDS)
-      for name in (*PORTRAIT_FILES, "surface.bin")),
+WARDROBE_FILES = tuple(
+    os.path.join(skin, name) for skin in (PERSONAL_SKIN, *SKIN_IDS)
+    for name in (*PORTRAIT_FILES, "surface.bin")
 )
+WARDROBE_ASSETS = ("app_icon.ico", *(os.path.join("skins", name) for name in WARDROBE_FILES))
 
 INSTALL_HINT = (
     "请在本项目根目录执行：\n"
@@ -67,6 +68,10 @@ FROZEN_HINT = (
     "同目录下的 env-check.txt / logs\\ 里有完整诊断信息（可提交 issue）。"
 )
 
+if sys.platform == "darwin":
+    INSTALL_HINT = "请在项目的 Python 3.12 虚拟环境中运行 python -m pip install -r requirements.txt。"
+    FROZEN_HINT = f"请从磁盘映像将完整的 {APP_NAME}.app 拖到“应用程序”，然后重试。"
+
 
 @dataclass
 class Row:
@@ -80,18 +85,12 @@ class Row:
 
 def is_writable_dir(path: str) -> bool:
     """True when we can actually create files in ``path`` (not just when it exists)."""
-    probe = os.path.join(path, ".goga_write_probe")
     try:
-        os.makedirs(path, exist_ok=True)
-        with open(probe, "w", encoding="utf-8") as f:
-            f.write("ok")
-        os.remove(probe)
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        with tempfile.TemporaryFile(dir=path) as probe:
+            probe.write(b"ok")
         return True
-    except Exception:
-        try:
-            os.remove(probe)
-        except Exception:
-            pass
+    except OSError:
         return False
 
 
@@ -110,6 +109,13 @@ def data_dir() -> str:
     installer option) that folder is read-only for a normal user, so fall back to
     ``%LOCALAPPDATA%\\GogaPet`` instead of silently failing to save settings.
     """
+    if sys.platform == "darwin":
+        # A signed .app must remain read-only, even when run from a writable location.
+        override = os.environ.get("AYUAN_DATA_DIR")
+        if override:
+            return os.path.abspath(os.path.expanduser(override))
+        return os.path.expanduser("~/Library/Application Support/AyuanPet")
+
     preferred = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else resource_dir()
     try:
         if is_writable_dir(preferred):
@@ -157,8 +163,10 @@ def check_python() -> Row:
 
 
 def check_platform() -> Row:
+    if sys.platform == "darwin":
+        return Row("操作系统", f"macOS {platform.mac_ver()[0]} ({platform.machine()})", ok=True)
     if sys.platform != "win32":
-        return Row("操作系统", f"{platform.system()} — 本项目仅支持 Windows 10/11", ok=False)
+        return Row("操作系统", f"{platform.system()} — 本项目支持 Windows 10/11 和 macOS", ok=False)
     return Row("操作系统", f"{platform.system()} {platform.release()}", ok=True)
 
 
@@ -167,25 +175,50 @@ def has_wardrobe(skins_dir: str) -> bool:
     return any(os.path.isfile(os.path.join(skins_dir, skin, "surface.bin")) for skin in SKIN_IDS)
 
 
+def mac_wardrobe_dir() -> str:
+    if sys.platform != "darwin":
+        return ""
+    from .mac_skins import installed_skins_dir
+
+    return installed_skins_dir()
+
+
 def check_assets(root: str | None = None) -> Row:
     assets = os.path.join(root or resource_dir(), "assets")
     required = WARDROBE_ASSETS if has_wardrobe(os.path.join(assets, "skins")) else REQUIRED_ASSETS
     missing = [rel for rel in required if not os.path.isfile(os.path.join(assets, rel))]
+    imported = mac_wardrobe_dir() if root is None else ""
+    if imported:
+        missing.extend(os.path.join(imported, rel) for rel in WARDROBE_FILES
+                       if not os.path.isfile(os.path.join(imported, rel)))
     if missing:
         preview = "、".join(missing[:4]) + ("…" if len(missing) > 4 else "")
         return Row("资源文件", f"缺少 {len(missing)} 个：{preview}", ok=False)
-    return Row("资源文件", assets, ok=True)
+    return Row("资源文件", f"{assets} + {imported}" if imported else assets, ok=True)
 
 
 def check_qt_platform_plugin() -> Row:
-    """Frozen builds must ship the Windows Qt platform plugin, or Qt aborts on start."""
+    """Require the real desktop plugin even when CI starts Qt offscreen."""
     if not getattr(sys, "frozen", False):
         return Row("Qt 平台插件", "源码运行，跳过", ok=True, fatal=False)
     root = resource_dir()
+    plugin = "libqcocoa.dylib" if sys.platform == "darwin" else "qwindows.dll"
     for base, _dirs, files in os.walk(root):
-        if os.path.basename(base).lower() == "platforms" and "qwindows.dll" in (f.lower() for f in files):
-            return Row("Qt 平台插件", os.path.join(base, "qwindows.dll"), ok=True)
-    return Row("Qt 平台插件", "缺少 platforms/qwindows.dll，窗口无法创建", ok=False)
+        if os.path.basename(base).lower() == "platforms" and plugin in (f.lower() for f in files):
+            return Row("Qt 平台插件", os.path.join(base, plugin), ok=True)
+    return Row("Qt 平台插件", f"缺少 platforms/{plugin}，窗口无法创建", ok=False)
+
+
+def check_mac_renderer() -> Row:
+    """Catch missing library, wrong CPU architecture and incompatible exports."""
+    import ctypes
+
+    path = os.path.join(resource_dir(), "libGogaSurface.dylib")
+    try:
+        ctypes.CDLL(path).render_portrait_v3
+    except (OSError, AttributeError) as exc:
+        return Row("角色渲染器", f"{path} 加载失败（{exc}）", ok=False)
+    return Row("角色渲染器", path, ok=True)
 
 
 def check_data_dir() -> Row:
@@ -213,6 +246,8 @@ def collect(include_assets: bool = True) -> list[Row]:
     # Always verify core runtime modules can actually be imported (catches broken DLLs in frozen builds too).
     rows.extend(probe_module(mod, dist) for mod, dist, _ in REQUIRED_MODULES)
     rows.append(check_qt_platform_plugin())
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        rows.append(check_mac_renderer())
     if include_assets:
         rows.append(check_assets())
     rows.append(check_data_dir())
@@ -284,7 +319,9 @@ def emit(text: str, filename: str = REPORT_FILENAME) -> None:
         except Exception:
             pass
     try:
-        with open(os.path.join(data_dir(), filename), "w", encoding="utf-8") as f:
+        directory = data_dir()
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        with open(os.path.join(directory, filename), "w", encoding="utf-8") as f:
             f.write(text)
     except Exception:
         pass

@@ -1,6 +1,6 @@
 # <img src="docs/ayuan.png" width="40" height="40" alt="" /> 阿缘桌宠
 
-阿缘住在你的 Windows 桌面上。你敲键盘，它跟着打字。你晃鼠标，它也伸手挪鼠标。按下回车，它就拍桌庆祝。到了下班时间，它还会换上睡衣。
+阿缘住在你的 [Windows](#windows) 或 [Mac](#macos) 桌面上。你敲键盘，它跟着打字。你晃鼠标，它也伸手挪鼠标。按下回车，它就拍桌庆祝。到了下班时间，它还会换上睡衣。
 
 完全本地运行、免费开源。**不联网，也不记录或上传你输入的任何内容**——只感知按键按下与鼠标移动状态来驱动动画。
 
@@ -19,7 +19,45 @@
 
 ## 安装与使用
 
-### 方式一：使用 Windows 成品包（Windows 10 / 11，64 位）
+### macOS
+
+登录 GitHub，进入 [Build macOS DMG](https://github.com/waiter2020/goga-pet/actions/workflows/macos.yml)，选择目标分支上成功的构建。在运行摘要底部的 **Artifacts** 中下载与 Mac 匹配的压缩包。可在苹果菜单 →「关于本机」查看芯片或处理器。
+
+| Mac 机型 | 下载的构建产物 |
+| --- | --- |
+| Apple 芯片（M 系列） | `AyuanPet-macOS-arm64` |
+| Intel 处理器 | `AyuanPet-macOS-x86_64` |
+
+1. 解压下载的 ZIP，里面有磁盘映像和 SHA-256 校验文件。打开 `.dmg`，把「阿缘桌宠.app」拖入「应用程序」，再从「应用程序」启动。
+2. 目前采用本地临时签名（ad hoc），未经 Apple 公证。若 macOS 提示无法验证开发者，请先确认下载来源和校验值。仅在确认可信后，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。
+3. 鼠标跟随无需授权。需要打字和回车动画时，右键桌宠，选择「启用打字跟随…」，在「系统设置 → 隐私与安全性 → [输入监视](https://support.apple.com/zh-cn/guide/mac-help/mchl4cedafb6/mac)」中允许阿缘桌宠。若系统提示，请退出并重新打开应用。
+
+Mac 版将配置、待办和导入的皮肤保存在 `~/Library/Application Support/AyuanPet`。可在访达按 `⇧⌘G` 输入路径查看。
+
+#### 在 Mac 上导入私人皮肤
+
+GitHub 构建包含六套公版皮肤。已有 Windows 七套私人皮肤的用户，可在生成过私人版的 Windows 电脑上，从仓库根目录运行以下命令。
+
+```powershell
+python -m scripts.export_mac_skins
+```
+
+将 `dist-private/阿缘桌宠-七套皮肤.ayuan` 直接传到自己的 Mac。右键桌宠，选择「切换皮肤 → 导入私人皮肤包…」，选中该文件即可。**无需解压。包内含私人角色，请勿上传到 GitHub 或附在问题反馈中。**
+
+#### 在 Mac 上自行打包
+
+准备好 Xcode 命令行工具和与目标芯片匹配的 Python 3.12，在包含 `packaging/build_mac.sh` 的源码目录执行以下命令。
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt 'pyinstaller>=6.16,<7'
+bash packaging/build_mac.sh
+```
+
+### Windows
+
+#### 方式一：使用 Windows 成品包（Windows 10 / 11，64 位）
 
 请在 [Releases](https://github.com/waiter2020/goga-pet/releases) 查看已发布的成品包。两个版本都包含 Python 运行时、PyQt6、numpy、Pillow 和 Visual C++ 运行库。若发布页还没有下列文件，可按方式二从源码运行。
 
@@ -28,7 +66,7 @@
 
 GitHub 的 `Code → Download ZIP` 提供源码，需要自行安装 Python 和依赖。
 
-### 方式二：从源码运行（Python 3.10+ 64 位，Windows）
+#### 方式二：从源码运行（Python 3.10+ 64 位，Windows）
 
 > 需要 **64 位** Python。PyQt6 / numpy 没有 32 位 wheel，32 位解释器装不上，这是最常见的「缺少环境」原因。
 
@@ -59,7 +97,7 @@ py -3.12 -m venv .venv
 python main.py --check      # 或 python main.py --doctor
 ```
 
-### 方式三：自行打包
+#### 方式三：自行打包
 
 ```powershell
 python -m pip install -r requirements-dev.txt
@@ -72,7 +110,7 @@ powershell -ExecutionPolicy Bypass -File packaging/build.ps1
 
 ## 和它相处
 
-桌宠运行后会常驻桌面最顶层（可在菜单中关闭），并在 Windows 系统托盘显示图标。**按住桌宠身体**可拖到屏幕任意位置，**右键桌宠或托盘图标**打开设置菜单。
+桌宠默认置顶（可在菜单中关闭），图标位于 Windows 系统托盘或 Mac 菜单栏。**按住桌宠身体**可拖到屏幕任意位置，**右键桌宠**打开设置菜单。
 
 - **陪你打字和用鼠标**：
   - 敲击任意字符键，桌宠会无缝切换到打字状态并弹出彩色小键帽气泡（支持 `Ctrl+` / `Alt+` / `⇧` 组合键显示，气泡可在菜单中开关）。
@@ -90,7 +128,7 @@ powershell -ExecutionPolicy Bypass -File packaging/build.ps1
 
 ---
 
-## 本地打包构建
+## Windows 本地打包构建
 
 项目已内置一键打包脚本与 Inno Setup 安装程序配置，Windows 下本地打包只需：
 
@@ -113,7 +151,7 @@ iscc /DMyAppVersion=1.9.1 packaging/installer.iss
 
 ---
 
-## 私人皮肤与本地打包
+## Windows 私人皮肤与本地打包
 
 仓库提供六套公版皮肤。[皮肤制作技能](skills/gogapet-skin/SKILL.md) 记录了写实角色的制作、动作调校和验收流程。私人版的参考照片、角色素材和生成模型保存在本机，仓库和自动发布的成品均不包含这些文件。
 
@@ -128,14 +166,15 @@ iscc /DMyAppVersion=1.9.1 packaging/installer.iss
 
 ## 自动化部署说明（参考 KeyCat 发布流程）
 
-本仓库的打包发布和展示页部署由两套 GitHub Actions 工作流负责：
+本仓库的打包发布和展示页部署使用以下 GitHub Actions 工作流。
 
-1. **自动打包发布（`.github/workflows/release.yml`）**：
+1. **Windows 自动打包发布（`.github/workflows/release.yml`）**：
    - 推送任意 `v*` 标签（例如 `git tag v1.9.1 && git push origin v1.9.1`）或在 Actions 页面手动触发。
    - 自动在 `windows-latest` 上执行 PyInstaller 打包、压缩绿色版 `.zip`、用 Inno Setup 生成 `AyuanPet-Windows-Setup.exe`，并自动创建对应版本的 **GitHub Release** 附上两个下载产物。
 2. **GitHub Pages 下载展示页（`.github/workflows/pages.yml`）**：
    - 将 `docs/`、`assets/` 或 Pages 工作流的变更推送到 `main` 分支时，自动部署 `docs/` 目录到 GitHub Pages。
    - 在仓库 **Settings → Pages → Build and deployment → Source** 中选择 **GitHub Actions** 即可启用。
+3. **[Build macOS DMG](.github/workflows/macos.yml)** 在推送到 `main` 或 `codex/ayuan-desktop-pet` 时构建两种架构的磁盘映像，产物保存在对应的 GitHub Actions 运行记录中。工作流进入默认分支后，有写权限的用户也可[手动运行](https://docs.github.com/zh/actions/managing-workflow-runs/manually-running-a-workflow)。
 
 ---
 
@@ -150,6 +189,7 @@ goga-pet/
 ├── requirements-dev.txt        # 开发依赖（+ PyInstaller / opencv）
 ├── src/
 │   ├── env_check.py            # 环境自检：依赖、Qt 插件、资源、配置写入权限
+│   ├── mac_input.py            # macOS 鼠标位置和获准后的按键状态
 │   ├── video_pet.py            # 桌宠主窗口、有限状态机(FSM)、全局输入轮询与托盘菜单
 │   ├── work_timer.py           # 奶油风上下班计时 / 下班倒计时悬浮卡片
 │   └── todo_dialog.py          # 奶油风今日待办悬浮清单
@@ -162,12 +202,14 @@ goga-pet/
 │   └── skins/
 │       ├── piggy/              # 粉色小猪装 (idle/typing/mouse/slam/poster + meta.json)
 │       └── bear/               # 小熊家居服 (idle/typing/mouse/slam/poster + meta.json)
-├── scripts/                    # 视频精细抠图与透明 WebP 动画生成脚本（需 opencv）
+├── scripts/                    # 视频抠图、透明 WebP 动画生成及私人皮肤导出
 ├── packaging/
+│   ├── build_mac.sh            # 构建 Mac 应用和 DMG
 │   ├── build.ps1               # PyInstaller 打包 + 产物冒烟测试 + 压缩脚本
 │   └── installer.iss           # Inno Setup Windows 安装包脚本
 ├── docs/                       # GitHub Pages 静态交互式下载展示页
 └── .github/workflows/
+    ├── macos.yml               # 构建两种 Mac 芯片的 DMG
     ├── release.yml             # Tag 触发：打包 + 安装包 + 发布 Release
     ├── ci.yml                  # 每个 PR：多版本源码自检 + 打包冒烟测试
     └── pages.yml               # 自动部署 GitHub Pages
@@ -206,7 +248,7 @@ python main.py --check                      # 逐项自检
 部分游戏以管理员身份运行，Windows UIPI 机制会隔离普通权限进程对高权限窗口的全局按键检测。以管理员身份运行 `阿缘桌宠.exe` 即可恢复响应；独占全屏游戏会覆盖置顶窗口，建议将游戏设为「无边框窗口」模式。
 
 **它会记录我打的字或者联网上传数据吗？**  
-不会。程序只通过 Windows `GetAsyncKeyState` 和 `GetCursorPos` 在本地轮询按键/鼠标状态来切换动画和绘制瞬时键帽气泡，**不包含任何网络请求代码**，也不会把按键内容写入磁盘。
+不会。桌宠在本地根据按键和鼠标状态切换动画、绘制瞬时键帽气泡。Windows 使用 `GetAsyncKeyState` 和 `GetCursorPos`，Mac 通过 Qt 获取指针位置，经授权后通过 Core Graphics 查询按键状态。桌宠不会保存或上传这些输入记录。
 
 ---
 

@@ -12,11 +12,15 @@ build/
 dist/
 dist-private/
 _build-private/
+_build-mac/
+dist-mac/
+*.ayuan
 assets/skins/blossom/
 **/surface.bin
 codex-clipboard-*
 node_modules/
 *.spec
+!packaging/macos.spec
 *.exe
 *.zip
 *.rar

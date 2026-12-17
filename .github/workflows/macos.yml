@@ -1,0 +1,66 @@
+name: Build macOS DMG
+
+on:
+  push:
+    branches: [main, codex/ayuan-desktop-pet]
+    paths:
+      - ".github/workflows/macos.yml"
+      - "main.py"
+      - "src/**"
+      - "assets/**"
+      - "native/**"
+      - "packaging/*mac*"
+      - "packaging/ayuan.icns"
+      - "requirements.txt"
+      - "scripts/export_mac_skins.py"
+      - "tests/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: macOS / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install runtime and bundler
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          python -m pip install --only-binary=:all: -r requirements.txt 'pyinstaller>=6.16,<7'
+      - name: Compile renderer, test app and verify disk image
+        run: bash packaging/build_mac.sh
+      - name: Upload verified DMG and SHA-256
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: AyuanPet-macOS-${{ matrix.arch }}
+          path: |
+            dist-mac/AyuanPet-macOS-${{ matrix.arch }}.dmg
+            dist-mac/AyuanPet-macOS-${{ matrix.arch }}.dmg.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30

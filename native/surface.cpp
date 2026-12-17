@@ -4,9 +4,21 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <emmintrin.h>
 #include <vector>
 #include "mouse_pose.h"
+
+#if (defined(__SSE2__) || defined(_M_X64)) && !defined(GOGA_PORTABLE_SAMPLER)
+#include <emmintrin.h>
+#define GOGA_SSE2 1
+#else
+#define GOGA_SSE2 0
+#endif
+
+#ifdef _WIN32
+#define GOGA_EXPORT __declspec(dllexport)
+#else
+#define GOGA_EXPORT __attribute__((visibility("default")))
+#endif
 
 namespace {
 struct Vertex {
@@ -18,19 +30,22 @@ float smooth(float a, float b, float value) {
     return t * t * (3.f - 2.f * t);
 }
 
-// SSE2 is part of the Windows x64 baseline. Interpolating premultiplied
-// channels together preserves fine transparent hair without a dark outline.
+// Interpolate premultiplied channels together to preserve transparent hair.
+// Both paths round vertically first, then horizontally in 8.8 fixed point.
 inline std::uint32_t sample(const unsigned char* tex, int n, float u, float v) {
     u = std::clamp(u, 0.f, n - 1.001f);
     v = std::clamp(v, 0.f, n - 1.001f);
     const int x = int(u), y = int(v);
     const auto* p = tex + 4 * (y * n + x);
+    const int fx = int((u - x) * 256.f + .5f);
+    const int fy = int((v - y) * 256.f + .5f);
+#if GOGA_SSE2
     const auto row0 = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
     const auto row1 = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p + 4 * n));
     const auto zero = _mm_setzero_si128();
     const auto full = _mm_set1_epi16(256), half = _mm_set1_epi16(128);
-    const auto sy = _mm_set1_epi16(short((v - y) * 256.f + .5f));
-    const auto sx = _mm_set1_epi16(short((u - x) * 256.f + .5f));
+    const auto sy = _mm_set1_epi16(short(fy));
+    const auto sx = _mm_set1_epi16(short(fx));
     const auto a = _mm_mullo_epi16(_mm_unpacklo_epi8(row0, zero), _mm_sub_epi16(full, sy));
     const auto b = _mm_mullo_epi16(_mm_unpacklo_epi8(row1, zero), sy);
     const auto pair = _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(a, b), half), 8);
@@ -38,6 +53,17 @@ inline std::uint32_t sample(const unsigned char* tex, int n, float u, float v) {
     const auto r = _mm_mullo_epi16(_mm_srli_si128(pair, 8), sx);
     const auto rgba = _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(l, r), half), 8);
     return _mm_cvtsi128_si32(_mm_packus_epi16(rgba, zero));
+#else
+    const auto* q = p + 4 * n;
+    std::uint32_t pixel = 0;
+    for (int c = 0; c < 4; ++c) {
+        const int left  = (p[c] * (256 - fy) + q[c] * fy + 128) >> 8;
+        const int right = (p[c+4] * (256 - fy) + q[c+4] * fy + 128) >> 8;
+        const auto channel = (left * (256 - fx) + right * fx + 128) >> 8;
+        pixel |= std::uint32_t(channel) << (8 * c);
+    }
+    return pixel;
+#endif
 }
 
 // Lid contours in texels of the 440px front portrait, sampled every 2px
@@ -135,7 +161,7 @@ struct Raster {
 };
 } // namespace
 
-extern "C" __declspec(dllexport) int render_portrait_v3(
+extern "C" GOGA_EXPORT int render_portrait_v3(
         const unsigned char* rgba, const unsigned char* depth, unsigned char* output,
         int side, int grid, int blink, int asleep, float yaw, float pitch, float breath, float eyeX, float eyeY,
         float handX, float handY) noexcept {

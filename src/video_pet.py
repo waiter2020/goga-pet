@@ -23,6 +23,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -58,7 +59,7 @@ from PyQt6.QtWidgets import (
 from . import APP_NAME
 from .env_check import (
     DAY_CLIPS, NIGHT_CLIPS, PERSONAL_SKIN, PORTRAIT_FILES, SKIN_IDS,
-    data_dir as _env_data_dir, has_wardrobe, resource_dir as _env_resource_dir,
+    data_dir as _env_data_dir, has_wardrobe, mac_wardrobe_dir, resource_dir as _env_resource_dir,
 )
 from .surface import PortraitSurface, screen_target
 from .todo_dialog import TodoWindow
@@ -89,22 +90,23 @@ _SWP_NOMOVE = 0x0002
 _SWP_NOACTIVATE = 0x0010
 
 
-_USER32 = ctypes.windll.user32
-_USER32.SetWindowPos.argtypes = [
-    ctypes.c_void_p,
-    ctypes.c_void_p,
-    ctypes.c_int,
-    ctypes.c_int,
-    ctypes.c_int,
-    ctypes.c_int,
-    ctypes.c_uint,
-]
-_USER32.SetWindowPos.restype = ctypes.c_bool
+_USER32 = ctypes.windll.user32 if sys.platform == "win32" else None
+if _USER32 is not None:
+    _USER32.SetWindowPos.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+    ]
+    _USER32.SetWindowPos.restype = ctypes.c_bool
 
 
 def _enforce_win32_topmost(widget: QWidget) -> None:
     """Force Windows Z-order to HWND_TOPMOST without stealing focus or flickering."""
-    if not widget.isVisible():
+    if _USER32 is None or not widget.isVisible():
         return
     try:
         hwnd = int(widget.winId())
@@ -176,7 +178,7 @@ class KeyBubble:
     theme_idx: int
 
 
-class GlobalInputDetector:
+class WindowsInputDetector:
     """
     Rock-solid Windows global keyboard & mouse detector.
     Uses GetAsyncKeyState with proper c_short return type, checking BOTH:
@@ -266,6 +268,14 @@ class GlobalInputDetector:
         mouse_active = mouse_moved or mouse_clicked
 
         return pressed_events, any_non_enter_typing, enter_pressed, mouse_active, True
+
+
+if sys.platform == "darwin":
+    from .mac_input import MacInputDetector
+
+    GlobalInputDetector = partial(MacInputDetector, KEY_SPECS)
+else:
+    GlobalInputDetector = WindowsInputDetector
 
 
 def load_settings() -> dict[str, Any]:
@@ -383,8 +393,13 @@ def discover_skins() -> list[dict[str, Any]]:
     skins: list[dict[str, Any]] = []
     blossom = os.path.join(SKINS_DIR, PERSONAL_SKIN)
     wardrobe = SKINS_DIR if has_wardrobe(SKINS_DIR) else ""
-    # Keep previews outside the repository. Frozen builds always use their own files.
-    if not getattr(sys, "frozen", False):
+    # Imported data lives outside the signed Mac app. Preview overrides
+    # are only for source builds, never for a packaged executable.
+    imported = mac_wardrobe_dir()
+    if imported:
+        wardrobe = imported
+        blossom = os.path.join(imported, PERSONAL_SKIN)
+    elif not getattr(sys, "frozen", False):
         local = os.getenv("LOCALAPPDATA")
         default = os.path.join(local, "GogaPet", "skins", PERSONAL_SKIN) if local else ""
         preview = os.getenv("GOGAPET_PRIVATE_SKIN", default)
@@ -579,6 +594,10 @@ class VideoPetWidget(QWidget):
         self.todo_win = TodoWindow(TODOS_PATH)
         self.todo_win.todos_changed.connect(lambda _n: self.tray.setContextMenu(self._build_menu()) if hasattr(self, "tray") else None)
 
+        if sys.platform == "darwin":
+            # Cocoa hides Qt tool windows when a different app gets focus.
+            for panel in (self, self.timer_card, self.todo_win):
+                panel.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._apply_window_flags(initial=True)
         size = int(self.settings.get("size", 300))
@@ -601,7 +620,8 @@ class VideoPetWidget(QWidget):
         self._topmost_timer = QTimer(self)
         self._topmost_timer.setInterval(800)
         self._topmost_timer.timeout.connect(self._keep_topmost)
-        self._topmost_timer.start()
+        if _USER32 is not None:
+            self._topmost_timer.start()
 
         self.set_skin(self._skin_id, save=False)
 
@@ -863,8 +883,11 @@ class VideoPetWidget(QWidget):
 
     def _apply_window_flags(self, initial: bool = False) -> None:
         was_visible = self.isVisible()
-        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
-        if self.settings.get("always_on_top", True):
+        top = self.settings.get("always_on_top", True)
+        # An NSPanel stays above ordinary windows even without the topmost hint.
+        kind = Qt.WindowType.Window if sys.platform == "darwin" and not top else Qt.WindowType.Tool
+        flags = Qt.WindowType.FramelessWindowHint | kind
+        if top:
             flags |= Qt.WindowType.WindowStaysOnTopHint
         self.setWindowFlags(flags)
         if not initial and was_visible:
@@ -1011,7 +1034,18 @@ class VideoPetWidget(QWidget):
             skin_group.addAction(act_sk)
             skin_menu.addAction(act_sk)
 
+        if sys.platform == "darwin":
+            skin_menu.addSeparator()
+            action = skin_menu.addAction("导入私人皮肤包…")
+            action.triggered.connect(lambda: QTimer.singleShot(0, self._import_wardrobe))
+
         menu.addSeparator()
+
+        if sys.platform == "darwin":
+            act_input = menu.addAction("⌨️ 启用打字跟随…")
+            act_input.triggered.connect(self._enable_typing)
+            act_input.setVisible(not self.input_detector.keyboard_enabled)
+            menu.aboutToShow.connect(lambda: act_input.setVisible(not self.input_detector.keyboard_enabled))
 
         act_pop = QAction("✨ 按键冒泡动效", menu, checkable=True)
         act_pop.setChecked(bool(self.settings.get("show_key_popups", True)))
@@ -1031,6 +1065,17 @@ class VideoPetWidget(QWidget):
         act_quit = menu.addAction("❌ 退出")
         act_quit.triggered.connect(self.quit_app)
         return menu
+
+    def _enable_typing(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        if not self.input_detector.request_access():
+            QMessageBox.information(
+                self, "启用打字跟随",
+                f"请在「系统设置 → 隐私与安全性 → 输入监视」中允许「{APP_NAME}」，"
+                "如系统提示，请退出后重新打开。\n\n"
+                "按键状态仅用于本地打字、拍桌和键帽动画。未授权时，桌宠仍可跟随鼠标。",
+            )
 
     def _position_timer_card(self) -> None:
         self.timer_card.adjustSize()
@@ -1091,6 +1136,34 @@ class VideoPetWidget(QWidget):
         self.settings["always_on_top"] = bool(checked)
         self._apply_window_flags()
         save_settings(self.settings)
+
+    def _import_wardrobe(self) -> None:
+        from zipfile import BadZipFile
+
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+        from .mac_skins import install_wardrobe
+
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "导入私人皮肤包", "", "阿缘桌宠皮肤包 (*.ayuan)"
+        )
+        if not filename:
+            return
+        if mac_wardrobe_dir() and QMessageBox.question(
+                self, APP_NAME, "替换已导入的七套皮肤？设置和待办会保留。",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            install_wardrobe(filename)
+        except (OSError, ValueError, BadZipFile, RuntimeError, Image.DecompressionBombError) as exc:
+            QMessageBox.warning(self, APP_NAME, f"未能导入皮肤包。请检查文件是否完整。\n{exc}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.skins_info = discover_skins()
+        self.set_skin(PERSONAL_SKIN)
 
     def _set_key_popups(self, checked: bool) -> None:
         self.settings["show_key_popups"] = bool(checked)

@@ -1,5 +1,6 @@
 """The pointer and the monitor rectangle must use the same Qt coordinates."""
 
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -25,6 +26,7 @@ class ScreenTargetTests(unittest.TestCase):
         self.assertEqual(screen_target(QPoint(-50, 900), QRect(0, 0, 800, 600)), (-1, 1))
         self.assertEqual(screen_target(QPoint(), QRect()), (0, 0))
 
+    @unittest.skipUnless(sys.platform == "win32", "GetAsyncKeyState is Windows-only")
     def test_slow_mouse_motion_accumulates_across_unchanged_polls(self):
         api = Mock()
         api.GetAsyncKeyState.return_value = 0
